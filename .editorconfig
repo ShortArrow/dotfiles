@@ -1,0 +1,38 @@
+# The format the tracked files already follow. It was read from them, not
+# chosen; tests/editorconfig.test.py checks the files against it, lists the
+# files that already differed, and checks end_of_line against .gitattributes.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.{py,cs,conf,kdl}]
+indent_size = 4
+
+# Pester tests, the profile's functions and the herdr scripts use four
+# spaces; the other PowerShell scripts use two.
+[*.Tests.ps1]
+indent_size = 4
+
+[{pwsh/src,herdr}/*.ps1]
+indent_size = 4
+
+# git writes this file with tabs.
+[.gitmodules]
+indent_style = tab
+
+# Generated (the favicon set, Hugo's syntax-highlighting CSS, go.mod and
+# go.sum) or another repository's code (the submodule): their format is
+# their tool's.
+[{static/**,assets/css/syntax.css,go.mod,go.sum,zebar/overline-zebar/**}]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+indent_style = unset
+indent_size = unset
