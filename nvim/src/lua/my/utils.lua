@@ -16,6 +16,23 @@ M.project_root = function()
   return vim.fs.root(vim.fn.getcwd(), '.git')
 end
 
+---The real exe a mason `.cmd` shim runs, or nil when the shim is absent or
+---names none. Starting a server through the shim leaves a cmd.exe between
+---nvim and the server; it shares nvim's console, and the console input mode it
+---alters leaves keys unread while the mouse keeps working.
+---@param shim_path string
+---@return string|nil
+M.mason_shim_target = function(shim_path)
+  local f = io.open(shim_path, "rb")
+  if not f then return nil end
+  local text = f:read("a")
+  f:close()
+  local rel = text:match('"%%dp0%%[\\/](.-%.exe)"')
+  if not rel then return nil end
+  local target = vim.fs.normalize(vim.fs.dirname(shim_path) .. "/" .. (rel:gsub("\\", "/")))
+  return vim.uv.fs_stat(target) and target or nil
+end
+
 ---Converts to zenkaku katakana from hankaku katakana
 ---@return nil
 M.convert_to_zenkaku = function()

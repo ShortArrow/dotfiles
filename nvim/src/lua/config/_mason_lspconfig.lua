@@ -235,6 +235,9 @@ M.setup = function()
 
     elseif server_name == "clangd" then
       opts.settings = api.lang.clang.clangd
+      local direct = require("my.utils").mason_shim_target(
+        vim.fn.stdpath("data") .. "/mason/bin/clangd.cmd")
+      if direct then opts.cmd = { direct } end
 
     elseif server_name == "powershell_es" then
       local pwsh = api.lang.pwsh.powershell_es
