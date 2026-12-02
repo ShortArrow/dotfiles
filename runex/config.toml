@@ -58,6 +58,12 @@ key = "nv"
 expand = "nvim"
 when_command_exists = ["nvim"]
 
+# 固まった nvim を外から閉じる。{} に --embed 側(サーバー)の PID を入れる。
+[[abbr]]
+key = "nvq"
+expand = "nvim --server \\\\.\\pipe\\nvim.{}.0 --remote-send ':q!<CR>'"
+when_command_exists = ["nvim"]
+
 [[abbr]]
 key = "lg"
 expand = "lazygit"
@@ -159,3 +165,7 @@ number = "../"
 [[abbr]]
 key = "repourl"
 expand = "gh repo list --limit 1000 --json nameWithOwner,homepageUrl --jq '.[] | select(.homepageUrl | contains(\"{}\")) | .nameWithOwner'"
+
+[[abbr]]
+key = "touch"
+expand = "New-Item"
