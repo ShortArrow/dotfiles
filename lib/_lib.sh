@@ -16,8 +16,6 @@ set -o errexit
 set -o pipefail
 set -o nounset
 
-DOTFILE_LIB_VERSION=1
-
 dotfile_info()  { printf '\033[36m==>\033[0m %s\n' "$*"; }
 dotfile_ok()    { printf '\033[32m   \033[0m %s\n' "$*"; }
 dotfile_warn()  { printf '\033[33m   \033[0m %s\n' "$*" >&2; }
@@ -30,12 +28,6 @@ dotfile_os() {
     MINGW*|MSYS*|CYGWIN*) printf 'windows' ;;
     *)        printf 'unknown' ;;
   esac
-}
-
-# Resolve a script path to its directory portably (works on macOS too).
-dotfile_script_dir() {
-  local target="$1"
-  ( cd -P "$(dirname "$target")" && pwd )
 }
 
 expand_dotfile_vars() {
@@ -249,7 +241,6 @@ set_dotfile_links() {
   fi
   local os_key
   os_key="$(dotfile_os)"
-  if [[ "$os_key" == "windows" ]]; then os_key="windows"; fi  # MSYS branch
 
   if ! dotfile_tool_supports_os "$toml" "$tool" "$os_key"; then
     dotfile_warn "tool '$tool' is not enabled for $os_key; skipping."

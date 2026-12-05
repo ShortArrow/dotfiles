@@ -14,8 +14,6 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$script:DotfileLibVersion = '1'
-
 function Write-DotfileInfo  { param([Parameter(Mandatory)][string]$Message) Write-Host "==> $Message" -ForegroundColor Cyan }
 function Write-DotfileOk    { param([Parameter(Mandatory)][string]$Message) Write-Host "    $Message" -ForegroundColor Green }
 function Write-DotfileWarn  { param([Parameter(Mandatory)][string]$Message) Write-Host "    $Message" -ForegroundColor Yellow }
