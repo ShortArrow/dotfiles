@@ -74,6 +74,9 @@ jobs:
       # .sh here carries one.
       - run: bash scripts/check-content-parity.test.sh
       - run: bash scripts/check-content-parity.sh
+      # The setup library's tests ride along. On Ubuntu, awk keeps a CR that
+      # Git Bash's awk drops, so the CRLF cases can fail only here.
+      - run: bash lib/_lib.test.sh
 
   markdown-link-check:
     runs-on: ubuntu-latest
