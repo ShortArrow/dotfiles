@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Exercise set_dotfile_links in lib/_lib.sh against throwaway dotfiles roots.
+#
+# Each case sources the library in a subshell, because the library turns on
+# errexit and a failing call ends the shell that sourced it.
+set -u
+
+lib="$(cd "$(dirname "$0")" && pwd)/_lib.sh"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+fail=0
+
+# run <root> <tool>: call set_dotfile_links; leaves $status and $err.
+run() {
+  local root="$1" tool="$2"
+  err="$( (HOME="$work/home"; source "$lib"; set_dotfile_links "$tool" "$root") 2>&1 >/dev/null )"
+  status=$?
+}
+
+expect() {
+  local name="$1" want_status="$2" want_err="$3"
+  if [[ "$want_status" == 0 && "$status" -ne 0 ]] || [[ "$want_status" != 0 && "$status" -eq 0 ]]; then
+    echo "FAIL $name: exit $status, wanted ${want_status}"; fail=1; return
+  fi
+  if [[ -n "$want_err" && "$err" != *"$want_err"* ]]; then
+    echo "FAIL $name: stderr lacks '$want_err': $err"; fail=1; return
+  fi
+  echo "PASS $name"
+}
+
+os="$(source "$lib"; dotfile_os)"
+mkdir -p "$work/home"
+
+# Given a root with no dotfm.toml, the call stops and names the file.
+mkdir -p "$work/no-registry"
+run "$work/no-registry" demo
+expect "missing dotfm.toml stops" 1 "dotfm.toml not found"
+
+# Given a registry that does not declare the tool, the call stops and names it.
+mkdir -p "$work/other-tool/demo"
+: > "$work/other-tool/demo/rc"
+cat > "$work/other-tool/dotfm.toml" <<EOF
+[tools.other]
+
+[[tools.other.links]]
+src = "demo/rc"
+dst.$os = "\$HOME/.otherrc"
+EOF
+run "$work/other-tool" demo
+expect "undeclared tool stops" 1 "demo"
+
+# Given a declared tool, the link is made and the call succeeds.
+mkdir -p "$work/declared/demo"
+: > "$work/declared/demo/rc"
+cat > "$work/declared/dotfm.toml" <<EOF
+[tools.demo]
+
+[[tools.demo.links]]
+src = "demo/rc"
+dst.$os = "\$HOME/.demorc"
+EOF
+run "$work/declared" demo
+expect "declared tool links" 0 ""
+[[ -e "$work/home/.demorc" ]] || { echo "FAIL declared tool links: $work/home/.demorc missing"; fail=1; }
+
+# Given a declared tool for another platform only, the call skips and succeeds.
+cat > "$work/declared/dotfm.toml" <<EOF
+[tools.demo]
+platforms = ["no-such-os"]
+
+[[tools.demo.links]]
+src = "demo/rc"
+dst.$os = "\$HOME/.skippedrc"
+EOF
+run "$work/declared" demo
+expect "other-platform tool skips" 0 ""
+[[ ! -e "$work/home/.skippedrc" ]] || { echo "FAIL other-platform tool skips: link was made"; fail=1; }
+
+exit "$fail"

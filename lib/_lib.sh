@@ -236,6 +236,17 @@ set_dotfile_links() {
     dotfiles_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   fi
   local toml="$dotfiles_root/dotfm.toml"
+  # The readers below run inside a condition and a process substitution,
+  # where errexit does not reach, so a missing file or tool would otherwise
+  # end in "no links emitted" and exit 0.
+  if [[ ! -f "$toml" ]]; then
+    dotfile_error "dotfm.toml not found: $toml"
+    return 1
+  fi
+  if ! grep -qF -e "[tools.$tool]" -e "[[tools.$tool." "$toml"; then
+    dotfile_error "tool '$tool' not found in $toml"
+    return 1
+  fi
   local os_key
   os_key="$(dotfile_os)"
   if [[ "$os_key" == "windows" ]]; then os_key="windows"; fi  # MSYS branch
