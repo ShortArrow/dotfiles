@@ -8,10 +8,13 @@ it was handed is in a set of verified texts, so no plugin is needed here.
 import importlib.util
 import os
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# Loading the hook would otherwise leave claude/__pycache__ in the checkout.
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location('check_gh_body', HERE / 'check-gh-body.py')
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
