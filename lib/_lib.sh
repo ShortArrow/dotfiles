@@ -96,6 +96,16 @@ new_dotfile_symlink() {
   printf 'created'
 }
 
+# dotfile_registry_lines <toml>: the registry's lines without a leading UTF-8
+# byte order mark or CR line ends, so every reader sees the same text on any
+# awk; Git Bash's awk drops the CR, but mawk and gawk elsewhere keep it.
+dotfile_registry_lines() {
+  LC_ALL=C awk '
+    NR == 1 && substr($0, 1, 3) == "\357\273\277" { $0 = substr($0, 4) }
+    { sub(/\r$/, ""); print }
+  ' "$1"
+}
+
 # Stream parser. Emits TSV lines for the requested tool/os:
 #   <src_kind>\t<path-or-dir>\t<include-csv>\t<dst>
 # src_kind = 'path' or 'expand'.
@@ -190,7 +200,7 @@ read_dotfile_registry() {
     }
 
     END { flush() }
-  ' "$toml"
+  ' < <(dotfile_registry_lines "$toml")
 }
 
 # True iff platforms array is empty or contains <os>
@@ -212,7 +222,7 @@ dotfile_tool_supports_os() {
       print
       exit
     }
-  ' "$toml")"
+  ' < <(dotfile_registry_lines "$toml"))"
   if [[ -z "$platforms" ]]; then return 0; fi
   IFS=',' read -ra arr <<< "$platforms"
   for p in "${arr[@]}"; do

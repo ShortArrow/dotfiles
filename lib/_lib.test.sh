@@ -63,6 +63,29 @@ run "$work/declared" demo
 expect "declared tool links" 0 ""
 [[ -e "$work/home/.demorc" ]] || { echo "FAIL declared tool links: $work/home/.demorc missing"; fail=1; }
 
+# Given a registry saved with CRLF line ends, the tool is declared, its
+# platforms are read and its link is made.
+printf '[tools.demo]\r\nplatforms = ["%s"]\r\n\r\n[[tools.demo.links]]\r\nsrc = "demo/rc"\r\ndst.%s = "$HOME/.crlfrc"\r\n' "$os" "$os" > "$work/declared/dotfm.toml"
+run "$work/declared" demo
+expect "CRLF registry links" 0 ""
+[[ -e "$work/home/.crlfrc" ]] || { echo "FAIL CRLF registry links: link missing"; fail=1; }
+
+printf '[tools.demo]\r\nplatforms = ["no-such-os"]\r\n\r\n[[tools.demo.links]]\r\nsrc = "demo/rc"\r\ndst.%s = "$HOME/.crlfskippedrc"\r\n' "$os" > "$work/declared/dotfm.toml"
+run "$work/declared" demo
+expect "CRLF registry for another platform skips" 0 ""
+[[ ! -e "$work/home/.crlfskippedrc" ]] || { echo "FAIL CRLF registry for another platform skips: link was made"; fail=1; }
+
+# Given a registry that starts with a UTF-8 byte order mark, the first line
+# is still a header.
+printf '\357\273\277[tools.demo]\n' > "$work/declared/dotfm.toml"
+run "$work/declared" demo
+expect "BOM before the only header declares" 0 ""
+
+printf '\357\273\277[[tools.demo.links]]\nsrc = "demo/rc"\ndst.%s = "$HOME/.bomrc"\n' "$os" > "$work/declared/dotfm.toml"
+run "$work/declared" demo
+expect "BOM before the links header links" 0 ""
+[[ -e "$work/home/.bomrc" ]] || { echo "FAIL BOM before the links header links: link missing"; fail=1; }
+
 # Given a declared tool for another platform only, the call skips and succeeds.
 cat > "$work/declared/dotfm.toml" <<EOF
 [tools.demo]
