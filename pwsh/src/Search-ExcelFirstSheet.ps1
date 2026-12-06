@@ -20,6 +20,10 @@ function Search-ExcelFirstSheet {
         [string]$Keyword
     )
 
+    if (-not (Get-Command -Name Import-Excel -ErrorAction SilentlyContinue)) {
+        throw 'Search-ExcelFirstSheet needs the ImportExcel module (Install-Module ImportExcel -Scope CurrentUser).'
+    }
+
     $Files = Get-ChildItem -Path $TargetDir -Recurse -File -Include *.xlsx, *.xlsm |
         Where-Object { $_.Name -like "*$Keyword*" }
 

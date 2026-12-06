@@ -16,8 +16,6 @@ set -o errexit
 set -o pipefail
 set -o nounset
 
-DOTFILE_LIB_VERSION=1
-
 dotfile_info()  { printf '\033[36m==>\033[0m %s\n' "$*"; }
 dotfile_ok()    { printf '\033[32m   \033[0m %s\n' "$*"; }
 dotfile_warn()  { printf '\033[33m   \033[0m %s\n' "$*" >&2; }
@@ -30,12 +28,6 @@ dotfile_os() {
     MINGW*|MSYS*|CYGWIN*) printf 'windows' ;;
     *)        printf 'unknown' ;;
   esac
-}
-
-# Resolve a script path to its directory portably (works on macOS too).
-dotfile_script_dir() {
-  local target="$1"
-  ( cd -P "$(dirname "$target")" && pwd )
 }
 
 expand_dotfile_vars() {
@@ -104,23 +96,52 @@ new_dotfile_symlink() {
   printf 'created'
 }
 
+# dotfile_registry_lines <toml>: the registry's lines without a leading UTF-8
+# byte order mark or CR line ends, so every reader sees the same text on any
+# awk; Git Bash's awk drops the CR, but mawk and gawk elsewhere keep it. Each
+# line also loses its comment, from the first # outside a double-quoted
+# string, where a backslash skips the character after it, and its surrounding
+# blanks. A line inside a multi-line string is read as if it stood alone.
+dotfile_registry_lines() {
+  LC_ALL=C awk '
+    function strip_comment(s,   i, c, in_str) {
+      in_str = 0
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (in_str && c == "\\") { i++; continue }
+        if (c == "\"") in_str = !in_str
+        else if (c == "#" && !in_str) return substr(s, 1, i - 1)
+      }
+      return s
+    }
+    NR == 1 && substr($0, 1, 3) == "\357\273\277" { $0 = substr($0, 4) }
+    {
+      sub(/\r$/, "")
+      line = strip_comment($0)
+      sub(/^[[:space:]]+/, "", line)
+      sub(/[[:space:]]+$/, "", line)
+      print line
+    }
+  ' "$1"
+}
+
+# True iff a line of the registry, comments stripped and trimmed, is the
+# header [tools.<tool>] or [[tools.<tool>.links]] — the lines
+# Read-DotfileRegistry in _lib.ps1 counts as declaring a tool.
+dotfile_tool_declared() {
+  local toml="$1" tool="$2"
+  awk -v want_tool="$tool" '
+    $0 == "[tools." want_tool "]" || $0 == "[[tools." want_tool ".links]]" { found = 1; exit }
+    END { exit !found }
+  ' < <(dotfile_registry_lines "$toml")
+}
+
 # Stream parser. Emits TSV lines for the requested tool/os:
 #   <src_kind>\t<path-or-dir>\t<include-csv>\t<dst>
 # src_kind = 'path' or 'expand'.
 read_dotfile_registry() {
   local toml="$1" tool="$2" os_key="$3"
   awk -v want_tool="$tool" -v want_os="$os_key" '
-    function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
-    function strip_comment(s,   i, c, in_str) {
-      in_str = 0
-      for (i = 1; i <= length(s); i++) {
-        c = substr(s, i, 1)
-        if (c == "\"") in_str = !in_str
-        if (c == "#" && !in_str) return substr(s, 1, i-1)
-      }
-      return s
-    }
-
     function flush() {
       if (in_link == 0) return
       if (link_tool != want_tool) return
@@ -135,8 +156,7 @@ read_dotfile_registry() {
 
     BEGIN { tool=""; in_link=0; link_tool="" }
     {
-      line = strip_comment($0)
-      line = trim(line)
+      line = $0
       if (line == "") next
 
       # [[tools.<name>.links]]
@@ -198,7 +218,7 @@ read_dotfile_registry() {
     }
 
     END { flush() }
-  ' "$toml"
+  ' < <(dotfile_registry_lines "$toml")
 }
 
 # True iff platforms array is empty or contains <os>
@@ -220,7 +240,7 @@ dotfile_tool_supports_os() {
       print
       exit
     }
-  ' "$toml")"
+  ' < <(dotfile_registry_lines "$toml"))"
   if [[ -z "$platforms" ]]; then return 0; fi
   IFS=',' read -ra arr <<< "$platforms"
   for p in "${arr[@]}"; do
@@ -236,9 +256,19 @@ set_dotfile_links() {
     dotfiles_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   fi
   local toml="$dotfiles_root/dotfm.toml"
+  # The readers below run inside a condition and a process substitution,
+  # where errexit does not reach, so a missing file or tool would otherwise
+  # end in "no links emitted" and exit 0.
+  if [[ ! -f "$toml" ]]; then
+    dotfile_error "dotfm.toml not found: $toml"
+    return 1
+  fi
+  if ! dotfile_tool_declared "$toml" "$tool"; then
+    dotfile_error "tool '$tool' not found in $toml"
+    return 1
+  fi
   local os_key
   os_key="$(dotfile_os)"
-  if [[ "$os_key" == "windows" ]]; then os_key="windows"; fi  # MSYS branch
 
   if ! dotfile_tool_supports_os "$toml" "$tool" "$os_key"; then
     dotfile_warn "tool '$tool' is not enabled for $os_key; skipping."
