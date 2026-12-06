@@ -86,6 +86,44 @@ run "$work/declared" demo
 expect "BOM before the links header links" 0 ""
 [[ -e "$work/home/.bomrc" ]] || { echo "FAIL BOM before the links header links: link missing"; fail=1; }
 
+# Given a registry that names the tool only in comments and in a value, the
+# call stops: only a table header declares a tool.
+cat > "$work/declared/dotfm.toml" <<EOF2
+# [tools.demo] was removed
+#[[tools.demo.links]]
+[tools.other]
+note = "[tools.demo] and [[tools.demo.links]] are gone"
+EOF2
+run "$work/declared" demo
+expect "tool named only in a comment or value stops" 1 "demo"
+
+# Given a tool declared only by its links table, indented and followed by a
+# comment, the call links.
+cat > "$work/declared/dotfm.toml" <<EOF2
+  [[tools.demo.links]]  # no [tools.demo] header
+src = "demo/rc"
+dst.$os = "\$HOME/.linksonlyrc"
+EOF2
+run "$work/declared" demo
+expect "tool declared by its links table links" 0 ""
+[[ -e "$work/home/.linksonlyrc" ]] || { echo "FAIL tool declared by its links table links: link missing"; fail=1; }
+
+# Given a header followed at once by a comment, the tool is declared.
+printf '[tools.demo]#c\n' > "$work/declared/dotfm.toml"
+run "$work/declared" demo
+expect "header with an unspaced comment declares" 0 ""
+
+# Given an indented header, its platforms are read.
+printf '  [tools.demo]\n  platforms = ["no-such-os"]\n[[tools.demo.links]]\nsrc = "demo/rc"\ndst.%s = "$HOME/.indentedrc"\n' "$os" > "$work/declared/dotfm.toml"
+run "$work/declared" demo
+expect "indented header's platforms are read" 0 ""
+[[ ! -e "$work/home/.indentedrc" ]] || { echo "FAIL indented header's platforms are read: link was made"; fail=1; }
+
+# Given a # after an escaped quote inside a string, the registry's lines keep
+# it, and drop the comment after the string.
+got="$(printf '  src = "a\\"b#c"  # d\n' > "$work/escaped.toml"; source "$lib"; dotfile_registry_lines "$work/escaped.toml")"
+if [[ "$got" == 'src = "a\"b#c"' ]]; then echo "PASS escaped quote keeps the # after it"; else echo "FAIL escaped quote keeps the # after it: got [$got]"; fail=1; fi
+
 # Given a declared tool for another platform only, the call skips and succeeds.
 cat > "$work/declared/dotfm.toml" <<EOF
 [tools.demo]

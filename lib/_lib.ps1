@@ -119,6 +119,23 @@ function New-DotfileSymlink {
   return $action
 }
 
+function Remove-TomlComment {
+  # The line up to its first # outside a double-quoted string, where a
+  # backslash skips the character after it, as dotfile_registry_lines in
+  # lib/_lib.sh reads it. A line inside a multi-line string is read as if it
+  # stood alone.
+  param([AllowEmptyString()][Parameter(Mandatory)][string]$Line)
+
+  $inString = $false
+  for ($i = 0; $i -lt $Line.Length; $i++) {
+    $c = $Line[$i]
+    if ($inString -and $c -eq '\') { $i++; continue }
+    if ($c -eq '"') { $inString = -not $inString }
+    elseif ($c -eq '#' -and -not $inString) { return $Line.Substring(0, $i) }
+  }
+  return $Line
+}
+
 function Read-DotfileRegistry {
   param([Parameter(Mandatory)][string]$Path)
 
@@ -131,11 +148,7 @@ function Read-DotfileRegistry {
   $currentLink = $null
 
   foreach ($rawLine in Get-Content -LiteralPath $Path -Encoding UTF8) {
-    $line = $rawLine
-    # strip comment
-    if ($line -match '^\s*#') { continue }
-    $line = $line -replace '\s+#.*$', ''
-    $line = $line.Trim()
+    $line = (Remove-TomlComment $rawLine).Trim()
     if (-not $line) { continue }
 
     if ($line -match '^\[\[tools\.([^\.\]]+)\.links\]\]$') {
