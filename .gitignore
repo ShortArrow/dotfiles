@@ -15,6 +15,9 @@ hugo.linux
 # neovim startup log
 startup.log
 
+# Python bytecode cache
+__pycache__/
+
 # AI
 
 .claude/settings.local.json
