@@ -108,11 +108,11 @@ function Get-HeavyJobSetting {
     return [pscustomobject]@{ Priority = $priority; Cpus = $mask }
   }
   if (-not $priority) { $priority = '19' }
-  if ($priority -notmatch '^\d+\z' -or [int]$priority -lt 10 -or [int]$priority -gt 19) {
+  if ($priority -notmatch '^1[0-9]\z') {
     throw "HEAVY_JOB_PRIORITY is '$priority'; on Linux and macOS it takes a nice value from 10 to 19"
   }
   if ($Platform -eq 'MacOS') { $cpus = $null }
-  if ($cpus -and $cpus -notmatch '^\d+(-\d+)?(,\d+(-\d+)?)*\z') {
+  if ($cpus -and $cpus -notmatch '^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*\z') {
     throw "HEAVY_JOB_CPUS is '$cpus'; on Linux it takes a CPU list for taskset -c such as 8-15"
   }
   [pscustomobject]@{ Priority = [int]$priority; Cpus = $cpus }
@@ -183,10 +183,7 @@ $results = $checks | ForEach-Object -ThrottleLimit $Parallel -Parallel {
       $cmd = "`$c = New-PesterConfiguration; `$c.Run.Path = '$($c.Path)'; `$c.Run.Exit = `$true; `$c.Output.Verbosity = 'Detailed'; Invoke-Pester -Configuration `$c"
       & $using:pwshPath -NoProfile -Command $cmd *> $log
     }
-    'hugo' {
-      $env:HUGO_ENVIRONMENT = 'production'
-      hugo --minify --printPathWarnings --destination (Join-Path $using:Out 'public') *> $log
-    }
+    'hugo' { hugo --environment production --minify --printPathWarnings --destination (Join-Path $using:Out 'public') *> $log }
   }
   [pscustomobject]@{ Name = $c.Name; Exit = $LASTEXITCODE }
 }
