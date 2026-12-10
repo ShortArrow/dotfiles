@@ -139,6 +139,21 @@ Describe 'Get-HeavyJobSetting' {
         { Get-HeavyJobSetting -Platform $Platform } | Should -Throw "*$Name*"
     }
 
+    It 'names HEAVY_JOB_PRIORITY when its <Platform> value is <Value>' -TestCases @(
+        @{ Platform = 'Linux'; Value = '99999999999' }
+        @{ Platform = 'Linux'; Value = ([string][char]0x0661 + [char]0x0669) }   # Arabic-Indic 19
+    ) {
+        $env:HEAVY_JOB_PRIORITY = $Value
+
+        { Get-HeavyJobSetting -Platform $Platform } | Should -Throw '*HEAVY_JOB_PRIORITY*'
+    }
+
+    It 'names HEAVY_JOB_CPUS when its Linux list is written in digits taskset does not read' {
+        $env:HEAVY_JOB_CPUS = [string][char]0x0668 + '-' + [char]0x0661 + [char]0x0665   # Arabic-Indic 8-15
+
+        { Get-HeavyJobSetting -Platform Linux } | Should -Throw '*HEAVY_JOB_CPUS*'
+    }
+
     It 'names HEAVY_JOB_CPUS when its Windows mask ends in a newline' -Skip:(-not $IsWindows) {
         $env:HEAVY_JOB_CPUS = "FF`n"
 
