@@ -54,6 +54,14 @@ Describe 'Merge-GlazewmConfig.ps1' {
         )
     }
 
+    It 'writes a process name that holds a quote as YAML reads it back' {
+        $source = New-Source $shared @("it's.exe")
+
+        Invoke-Merge $source $destination
+
+        Get-Content -LiteralPath $destination | Should -Contain "      - window_process: { equals: 'it''s.exe' }"
+    }
+
     It 'stops without writing when the shared config has no marker' {
         $source = New-Source @('window_rules: []') @('one.exe')
 
