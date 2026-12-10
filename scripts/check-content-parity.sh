@@ -54,7 +54,7 @@ fi
 # the comparison is skipped, so the check passes without having run.
 last_commit_epoch() {
   local recorded
-  recorded=$(git log -1 --format=%ct -- "$1" 2>/dev/null || true)
+  recorded=$(git log -1 --no-show-signature --format=%ct -- "$1" 2>/dev/null || true)
   printf '%s' "${recorded:-0}"
 }
 
@@ -62,7 +62,7 @@ last_commit_epoch() {
 # and so differs between a checkout and a CI runner. Comparing abbreviations
 # made the exceptions file match locally and miss in CI.
 last_commit_sha() {
-  git log -1 --format=%H -- "$1" 2>/dev/null || true
+  git log -1 --no-show-signature --format=%H -- "$1" 2>/dev/null || true
 }
 
 # Some edits belong to one language and have no counterpart: a Japanese
@@ -122,6 +122,27 @@ for section in "${SECTIONS[@]}"; do
     done
   done < <(find "$dir" -name "*.${LANGS[0]}.md" -type f | sort)
 done
+
+# An exception expires by itself: it names the commit that may stand alone, so
+# the next commit to touch that file leaves it matching nothing. Expired
+# entries then sit in the file doing nothing, and reading the file cannot tell
+# them from live ones. Report them, so the list stays as short as the number of
+# edits actually being excused.
+if [ -f "$EXCEPTIONS" ]; then
+  note "== exceptions =="
+  while read -r declared_path declared_rev _; do
+    case "$declared_path" in '' | '#'*) continue ;; esac
+    resolved=$(git rev-parse --verify --quiet "${declared_rev}^{commit}" || true)
+    current=$(last_commit_sha "$declared_path")
+    if [ -z "$resolved" ]; then
+      bad "${declared_path}: ${declared_rev} does not resolve; repoint or delete it"
+    elif [ "$resolved" = "$current" ]; then
+      note "live     ${declared_path}"
+    else
+      note "expired  ${declared_path}; a later commit touched it, delete this line"
+    fi
+  done <"$EXCEPTIONS"
+fi
 
 if [ "$fail" -eq 0 ]; then
   note "OK  every opted-in section is in step across ${LANGS[*]}"
