@@ -28,7 +28,9 @@
 
   Interpreters that locate their standard library relative to the exe are
   excluded — through a symlink they would look in the farm and find
-  nothing. The rust family is excluded because ~/.cargo/bin is already on
+  nothing. An exe with a DLL beside it — every JDK tool, openocd — is left
+  on its shim for the same reason (see MiseBinFarm.ps1). The rust family is
+  excluded because ~/.cargo/bin is already on
   the persistent PATH.
 
   ~/.cargo/bin, which mise lists as rust's bin path, is searched last: a
