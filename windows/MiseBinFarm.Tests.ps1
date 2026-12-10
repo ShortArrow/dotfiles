@@ -16,6 +16,18 @@ Describe 'Resolve-FarmEntry' {
         $entry.Target | Should -Be $exe
     }
 
+    It '隣に DLL がある exe は置かない（リンク越しだと DLL をファームで探して起動できない）' {
+        $exe = Join-Path $bin 'java.exe'
+        New-Item -ItemType File -Path $exe, (Join-Path $bin 'jli.dll') | Out-Null
+        Resolve-FarmEntry -Name 'java' -Target $exe | Should -BeNullOrEmpty
+    }
+
+    It '隣に DLL があっても .cmd はラッパーにする（実体をその場所から起動する）' {
+        $cmd = Join-Path $bin 'tool.cmd'
+        New-Item -ItemType File -Path $cmd, (Join-Path $bin 'helper.dll') | Out-Null
+        (Resolve-FarmEntry -Name 'tool' -Target $cmd).Kind | Should -Be 'Wrapper'
+    }
+
     It '/ 混じりの実体パスは OS がリンク先に記録する形に正規化する' {
         New-Item -ItemType Directory -Path (Join-Path $bin 'sub') | Out-Null
         $exe = Join-Path $bin 'sub\cmake.exe'; New-Item -ItemType File -Path $exe | Out-Null
