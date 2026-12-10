@@ -10,6 +10,10 @@
   a symlink named .exe to a batch file is rejected by the loader, and
   leaving such a tool on its shim makes mise launch it under a PATH holding
   every install directory, which cmd.exe drops once past 8191 characters.
+
+  An exe with a DLL beside it gets no entry and stays on its shim: started
+  through a link, Windows looks for the exe's DLLs in the farm, where there
+  are none — a JDK's java.exe stops at a "jli.dll was not found" dialog.
 #>
 
 $script:FarmWrapperPattern = '^@"(?<target>[^"]+)" %\*$'
@@ -43,8 +47,9 @@ function Resolve-FarmEntry {
 
     .DESCRIPTION
       Target is what `mise which` reports. An .exe is linked under the shim's
-      name. A .cmd or .bat is wrapped as is; an extensionless script is
-      wrapped through its sibling .cmd, else .bat. $null when cmd.exe has
+      name, unless its directory holds a DLL: then $null, and the tool stays
+      on its shim. A .cmd or .bat is wrapped as is; an extensionless script
+      is wrapped through its sibling .cmd, else .bat; $null when cmd.exe has
       nothing to run. Target is normalized the way Windows records a link
       target, so an unchanged entry compares equal on the next sync.
     #>
@@ -55,6 +60,7 @@ function Resolve-FarmEntry {
     $Target = [IO.Path]::GetFullPath($Target)
     $extension = [IO.Path]::GetExtension($Target)
     if ($extension -eq '.exe') {
+        if (Get-ChildItem -LiteralPath (Split-Path $Target) -Filter '*.dll' -File | Select-Object -First 1) { return $null }
         return [pscustomobject]@{ File = "$Name.exe"; Kind = 'Link'; Target = $Target }
     }
     $runnable = if ($extension -in '.cmd', '.bat') { $Target }
