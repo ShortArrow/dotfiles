@@ -39,4 +39,19 @@ Describe 'Read-DotfileRegistry' {
 
         (Read-DotfileRegistry $path)['foo'].links[0].src | Should -Be 'foo/a\"b#c'
     }
+
+    It 'reads a single-quoted platform name that holds a #' {
+        $path = Write-Registry "[tools.foo]`nplatforms = ['w#x', `"linux`"]  # trailing`n"
+
+        (Read-DotfileRegistry $path)['foo'].platforms | Should -Be 'w#x', 'linux'
+    }
+}
+
+Describe 'Remove-TomlComment' {
+    It 'reads <Line> as <Want>, as dotfile_registry_lines in _lib.sh does' -TestCases @(
+        @{ Line = 'a = ''x"y#z''  # d'; Want = 'a = ''x"y#z''  ' }
+        @{ Line = 'b = "it''s #1"  # d'; Want = 'b = "it''s #1"  ' }
+    ) {
+        Remove-TomlComment $Line | Should -Be $Want
+    }
 }

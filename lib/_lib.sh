@@ -99,18 +99,21 @@ new_dotfile_symlink() {
 # dotfile_registry_lines <toml>: the registry's lines without a leading UTF-8
 # byte order mark or CR line ends, so every reader sees the same text on any
 # awk; Git Bash's awk drops the CR, but mawk and gawk elsewhere keep it. Each
-# line also loses its comment, from the first # outside a double-quoted
-# string, where a backslash skips the character after it, and its surrounding
-# blanks. A line inside a multi-line string is read as if it stood alone.
+# line also loses its comment, from the first # outside a string, and its
+# surrounding blanks. A double-quoted string ends at its next quote that no
+# backslash precedes, a single-quoted one at its next quote. A line inside a
+# multi-line string is read as if it stood alone.
 dotfile_registry_lines() {
   LC_ALL=C awk '
-    function strip_comment(s,   i, c, in_str) {
-      in_str = 0
+    function strip_comment(s,   i, c, quote) {
+      quote = ""
       for (i = 1; i <= length(s); i++) {
         c = substr(s, i, 1)
-        if (in_str && c == "\\") { i++; continue }
-        if (c == "\"") in_str = !in_str
-        else if (c == "#" && !in_str) return substr(s, 1, i - 1)
+        if (quote == "") {
+          if (c == "#") return substr(s, 1, i - 1)
+          if (c == "\"" || c == "\047") quote = c
+        } else if (quote == "\"" && c == "\\") i++
+        else if (c == quote) quote = ""
       }
       return s
     }

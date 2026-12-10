@@ -124,6 +124,19 @@ expect "indented header's platforms are read" 0 ""
 got="$(printf '  src = "a\\"b#c"  # d\n' > "$work/escaped.toml"; source "$lib"; dotfile_registry_lines "$work/escaped.toml")"
 if [[ "$got" == 'src = "a\"b#c"' ]]; then echo "PASS escaped quote keeps the # after it"; else echo "FAIL escaped quote keeps the # after it: got [$got]"; fail=1; fi
 
+# Given a # inside a single-quoted string, which TOML reads literally, the
+# registry's lines keep it, whichever quote the other kind of string holds.
+cat > "$work/literal.toml" <<'TOML'
+platforms = ['w#x', "linux"]  # d
+a = 'x"y#z'  # d
+b = "it's #1"  # d
+TOML
+got="$(source "$lib"; dotfile_registry_lines "$work/literal.toml")"
+want='platforms = ['"'"'w#x'"'"', "linux"]
+a = '"'"'x"y#z'"'"'
+b = "it'"'"'s #1"'
+if [[ "$got" == "$want" ]]; then echo "PASS single-quoted string keeps its #"; else echo "FAIL single-quoted string keeps its #: got [$got]"; fail=1; fi
+
 # Given a declared tool for another platform only, the call skips and succeeds.
 cat > "$work/declared/dotfm.toml" <<EOF
 [tools.demo]

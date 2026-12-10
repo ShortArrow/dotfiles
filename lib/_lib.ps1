@@ -120,18 +120,21 @@ function New-DotfileSymlink {
 }
 
 function Remove-TomlComment {
-  # The line up to its first # outside a double-quoted string, where a
-  # backslash skips the character after it, as dotfile_registry_lines in
-  # lib/_lib.sh reads it. A line inside a multi-line string is read as if it
-  # stood alone.
+  # The line up to its first # outside a string, as dotfile_registry_lines in
+  # lib/_lib.sh reads it. A double-quoted string ends at its next quote that
+  # no backslash precedes, a single-quoted one at its next quote. A line
+  # inside a multi-line string is read as if it stood alone.
   param([AllowEmptyString()][Parameter(Mandatory)][string]$Line)
 
-  $inString = $false
+  $quote = $null
   for ($i = 0; $i -lt $Line.Length; $i++) {
     $c = $Line[$i]
-    if ($inString -and $c -eq '\') { $i++; continue }
-    if ($c -eq '"') { $inString = -not $inString }
-    elseif ($c -eq '#' -and -not $inString) { return $Line.Substring(0, $i) }
+    if ($null -eq $quote) {
+      if ($c -eq '#') { return $Line.Substring(0, $i) }
+      if ($c -eq '"' -or $c -eq "'") { $quote = $c }
+    }
+    elseif ($quote -eq '"' -and $c -eq '\') { $i++ }
+    elseif ($c -eq $quote) { $quote = $null }
   }
   return $Line
 }
