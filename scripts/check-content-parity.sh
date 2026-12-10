@@ -54,7 +54,7 @@ fi
 # the comparison is skipped, so the check passes without having run.
 last_commit_epoch() {
   local recorded
-  recorded=$(git log -1 --format=%ct -- "$1" 2>/dev/null || true)
+  recorded=$(git log -1 --no-show-signature --format=%ct -- "$1" 2>/dev/null || true)
   printf '%s' "${recorded:-0}"
 }
 
@@ -62,7 +62,7 @@ last_commit_epoch() {
 # and so differs between a checkout and a CI runner. Comparing abbreviations
 # made the exceptions file match locally and miss in CI.
 last_commit_sha() {
-  git log -1 --format=%H -- "$1" 2>/dev/null || true
+  git log -1 --no-show-signature --format=%H -- "$1" 2>/dev/null || true
 }
 
 # Some edits belong to one language and have no counterpart: a Japanese

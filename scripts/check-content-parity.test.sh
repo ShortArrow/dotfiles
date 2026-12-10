@@ -30,6 +30,23 @@ commit() {
   GIT_AUTHOR_DATE=${3:-} GIT_COMMITTER_DATE=${3:-} git -C "$1" commit -q -m "$2"
 }
 
+# sign_head <repo>: give HEAD a signature that does not verify, as a stand-in
+# for a signed history, so `git log` has something to show for it.
+sign_head() {
+  local obj
+  obj=$(git -C "$1" cat-file commit HEAD |
+    awk '{ print }
+      /^committer / && !done {
+        print "gpgsig -----BEGIN PGP SIGNATURE-----"
+        print " "
+        print " iQ=="
+        print " -----END PGP SIGNATURE-----"
+        done = 1
+      }' |
+    git -C "$1" hash-object -t commit -w --stdin)
+  git -C "$1" update-ref HEAD "$obj"
+}
+
 # run <repo> -> sets $out and $code
 run() {
   out=$(cd "$1" && bash scripts/check-content-parity.sh 2>&1)
@@ -107,6 +124,19 @@ page "$r" scripts/parity-exceptions.txt "content/notes/a.ja.md 00000000000000000
 commit "$r" dangling "2026-01-05T00:00:00Z"
 run "$r"
 check "an exception naming no commit fails" 1 "does not resolve"
+
+echo "a one-sided edit fails where git log shows signatures"
+r=$(fresh)
+git -C "$r" config log.showSignature true
+page "$r" content/notes/a.en.md "a"
+page "$r" content/notes/a.ja.md "あ"
+commit "$r" both "2026-01-01T00:00:00Z"
+sign_head "$r"
+page "$r" content/notes/a.en.md "a, revised"
+commit "$r" en-edit "2026-01-02T00:00:00Z"
+sign_head "$r"
+run "$r"
+check "Japanese behind, signed history" 1 "content/notes/a.ja.md is behind content/notes/a.en.md"
 
 echo "an uncommitted page is not judged"
 r=$(fresh)
