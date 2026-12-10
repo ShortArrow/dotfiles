@@ -70,7 +70,8 @@ if (Test-Path -LiteralPath $local)
     Where-Object { $_ -and -not $_.StartsWith('#') }
 }
 
-$generated = $processes | ForEach-Object { "$indent- window_process: { equals: '$_' }" }
+# A single-quoted YAML scalar writes a quote inside it twice.
+$generated = $processes | ForEach-Object { "$indent- window_process: { equals: '$($_ -replace "'", "''")' }" }
 
 $output = New-Object System.Collections.Generic.List[string]
 for ($i = 0; $i -lt $lines.Count; $i++)
