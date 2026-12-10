@@ -94,6 +94,20 @@ commit "$r" declare "2026-01-03T00:00:00Z"
 run "$r"
 check "exception for the newest commit" 0 "OK"
 
+echo "each exception is reported as live, expired or unresolvable"
+check "an exception still in force is live" 0 "live     content/notes/a.ja.md"
+
+page "$r" content/notes/a.en.md "a, revised to match"
+page "$r" content/notes/a.ja.md "あ、英語に合わせて改訂"
+commit "$r" level "2026-01-04T00:00:00Z"
+run "$r"
+check "an exception a later commit outdated is expired" 0 "expired  content/notes/a.ja.md"
+
+page "$r" scripts/parity-exceptions.txt "content/notes/a.ja.md 0000000000000000000000000000000000000000"
+commit "$r" dangling "2026-01-05T00:00:00Z"
+run "$r"
+check "an exception naming no commit fails" 1 "does not resolve"
+
 echo "an uncommitted page is not judged"
 r=$(fresh)
 page "$r" content/notes/a.en.md "a"
