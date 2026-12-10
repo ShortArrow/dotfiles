@@ -40,10 +40,13 @@ jobs:
       - name: Install Hugo CLI
         env:
           REQUESTED: ${{ matrix.hugo }}
+          # Asked without a token, the API counts the request against the
+          # runner's shared address and answers 403 once that is spent.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "$REQUESTED" = latest ]; then
-            version=$(curl -fsSL https://api.github.com/repos/gohugoio/hugo/releases/latest | jq -r .tag_name)
+            version=$(gh api repos/gohugoio/hugo/releases/latest --jq .tag_name)
             version=${version#v}
           else
             version=$REQUESTED
