@@ -15,4 +15,13 @@ Describe 'New-Password' {
     It '使う文字は 16 進の小文字だけ' {
         New-Password 200 | Should -MatchExactly '^[0-9a-f]{200}$'
     }
+
+    It '同じ時刻に 2 回作っても別の値になる（時刻から導かない）' {
+        Mock Get-Date { [datetime]'2026-01-02T03:04:05' }
+        New-Password | Should -Not -Be (New-Password)
+    }
+
+    It '長さ 0 は空文字' {
+        New-Password 0 | Should -BeExactly ''
+    }
 }
