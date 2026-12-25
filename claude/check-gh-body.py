@@ -8,7 +8,7 @@ is refused with that fix. An English body is none of this guard's business.
 
 The file passes when yomiyasu's own `verify` accepts it: the text is piped to
 `yomiyasu_check.py verify --final -`, run where a leading `cd` moved to, else in
-the session's directory, so it reads the .yomiyasu/ of the repository the body is in, and
+the session's directory, so it reads the .yomiyasu/ of that directory's repository, and
 exit 0 means the state folder holds a run record whose text-sha256 matches.
 verify reads the record and writes nothing; calling it rather than hashing
 here keeps yomiyasu's normalisation (BOM, line endings, trailing newlines) in
