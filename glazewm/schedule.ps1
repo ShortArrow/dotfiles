@@ -17,7 +17,6 @@ function IsAdmin() {
 function RestartWithAdmin()
 {
     $scriptPath = Resolve-Path $Script:MyInvocation.MyCommand.Path
-    # if you want debug, add '-nol' option to $arguments
     $arguments = @("-nop", "-nol", "-ex", "RemoteSigned", "-c", "$scriptPath -Target $Target $($Pause ? "-Pause" : $null)")
     Start-Process pwsh -ArgumentList $arguments -Verb RunAs -Wait -PassThru
 }
