@@ -7,7 +7,8 @@ a file it can hash; an inline `--body` or a heredoc piped to `--body-file -`
 is refused with that fix. An English body is none of this guard's business.
 
 The file passes when yomiyasu's own `verify` accepts it: the text is piped to
-`yomiyasu_check.py verify --final -`, run in the session's directory, and
+`yomiyasu_check.py verify --final -`, run where a leading `cd` moved to, else in
+the session's directory, so it reads the .yomiyasu/ of that directory's repository, and
 exit 0 means the state folder holds a run record whose text-sha256 matches.
 verify reads the record and writes nothing; calling it rather than hashing
 here keeps yomiyasu's normalisation (BOM, line endings, trailing newlines) in
@@ -122,7 +123,7 @@ def verdict(payload, verify=yomiyasu_verify):
             return deny(UNREADABLE.format(path=path))
         if not is_japanese(text):
             return None
-        return deny(UNVERIFIED.format(path=path)) if verify(text, cwd) == 1 else None
+        return deny(UNVERIFIED.format(path=path)) if verify(text, base_directory(command, cwd)) == 1 else None
     inline = INLINE_BODY.search(segment)
     if inline and is_japanese(segment[inline.end():]):
         return deny(USE_FILE)
