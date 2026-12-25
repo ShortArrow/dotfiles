@@ -143,7 +143,7 @@ function Show-HilightedList
   }
 }
 
-# Only Show
+# Display only (no OK/NG): the registry PATH entries
 $UserEnvPath = "HKCU:\Environment"
 Write-Host "User Environment Variables:" -ForegroundColor Cyan
 $UserEnvPathes = (Get-ItemPropertyValue -Path $UserEnvPath -Name Path) -split ';'

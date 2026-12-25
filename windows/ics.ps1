@@ -1,5 +1,5 @@
 <#
-Set-ICS-Interactive.ps1
+ics.ps1
 
 Interactive Internet Connection Sharing (ICS) controller:
 - Shows a numbered list of network connections
