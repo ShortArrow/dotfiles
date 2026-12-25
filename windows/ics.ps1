@@ -62,9 +62,6 @@ function Get-Connections([object]$hnet)
     $list.Add([pscustomobject]@{
         Name       = $props.Name
         DeviceName = $props.DeviceName
-        Guid       = $props.Guid
-        Status     = $props.Status
-        MediaType  = $props.MediaType
         _Conn      = $conn
       })
   }

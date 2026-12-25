@@ -13,14 +13,6 @@ function Show-Result()
   Write-Host $($IsOK ? "OK" : "NG") -ForegroundColor $($IsOK ? "Green" : "Red") -NoNewline
   Write-Host "]: " -NoNewline
 }
-function Show-BooleanResult()
-{
-  param (
-    [bool]$ExpectedValue,
-    [bool]$ActualValue
-  )
-  Show-Result -IsOK ($ExpectedValue -eq $ActualValue)
-}
 function Show-CheckResult()
 {
   param (
