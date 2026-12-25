@@ -42,6 +42,7 @@ with no build step and no dependency. `hugo` alone builds the site.
 
 Pages written for the site live under `content/`, one file per language:
 `notes/path-budget.en.md` and `notes/path-budget.ja.md` are the same page.
+`privacypolicy` is the one page written in English only.
 
 Tool documentation does not. Each tool's readme lives beside the configuration
 it documents, and `module.toml` mounts it into `content/docs/`. There is one
