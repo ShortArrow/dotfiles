@@ -77,7 +77,7 @@ vim.wait(5000) -- let any unexpected second server show itself
 です。何かが無いことを確かめるには、それが現れるのに十分な時間を待つしか
 ありません。
 
-omnisharp が入っていない環境では、このプローブは自分をスキップします。CI で
+omnisharp が入っていない環境では、このプローブは検査をせずにスキップします。CI で
 omnisharp が入っていないために検査がスキップされることのないように、ワークフローはプローブの前に
 `MasonInstall omnisharp` を明示的に実行しています。
 

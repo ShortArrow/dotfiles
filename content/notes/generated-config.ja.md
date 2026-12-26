@@ -39,8 +39,8 @@ deserialize していて、`include:` のような仕組みはなく、ルール
 
 ## リロードのキーバインドは合成を実行する
 
-`alt+shift+r` は設定を直接リロードしません。合成スクリプトを実行し、スクリプト
-がファイルを書き終えてからリロードを発行します:
+`alt+shift+r` は設定を直接リロードしません。合成スクリプトを実行するだけです。リロードは、スクリプトがファイルを書き終えてから、
+スクリプト自身が発行します:
 
 ```yaml
   - commands: ['shell-exec pwsh -NoProfile -WindowStyle Hidden -File %USERPROFILE%/.glzr/glazewm/Merge-GlazewmConfig.ps1']

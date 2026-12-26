@@ -24,7 +24,7 @@ win32yank を使います。yank した文字列は、たいてい Windows 側�
 ブラウザやエディタに貼り付けるので、Windows のクリップボードに入れる必要が
 あります。Linux 側のクリップボードに入れても、それを読む相手がいません。
 
-win32yank は、scoop の shim ディレクトリ、chocolatey の bin ディレクトリ、
+設定は win32yank を、scoop の shim ディレクトリ、chocolatey の bin ディレクトリ、
 `PATH` の順に探します。scoop のパスには Windows のユーザー名が含まれるので、
 `WIN_USER` があればそれを、なければ `USERNAME` を使って組み立てています。
 
