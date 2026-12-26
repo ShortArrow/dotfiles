@@ -14,7 +14,7 @@ $env:GITHUB_TOKEN が設定されていれば認証付きで API を呼び、レ
 特定リリースのタグ名 (例: v1.2.3)。省略時は全リリースを対象とする。
 
 .PARAMETER Total
-指定時は資産の内訳を出さず、対象リリース全体の合計ダウンロード数のみを出力する。
+指定時は資産の内訳を出さず、リポジトリ名・リリース数・合計ダウンロード数を 1 件で出力する。
 
 .EXAMPLE
 ./Get-GitHubReleaseDownloads.ps1 -Repository sharkdp/bat

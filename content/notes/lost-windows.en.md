@@ -53,10 +53,11 @@ that path makes `wezterm cli` talk to that specific process. Telling it to
 move a pane into a new window makes wezterm create the window itself, and a
 window created now has no cloak on it.
 
-`glazewm/rescue-window.ps1` uses that. It collects every pane the process
-owns, including panes that were already in a window that was drawn
-normally, and moves all of them into the new window. For any other
-application, the script prints what it knows and stops: restart the
+`glazewm/rescue-window.ps1` uses that. Run with `-Rescue`, it collects every
+pane the process owns, including panes that were already in a window that
+was drawn normally, and moves all of them into the new window. Without
+`-Rescue` it prints what it knows and stops. For any other application, the
+script also prints what it knows and stops: restart the
 application, or restart `explorer.exe`, which resets the shell's cloaks on
 every window at once.
 
