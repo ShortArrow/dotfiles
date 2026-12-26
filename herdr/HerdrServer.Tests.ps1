@@ -28,6 +28,14 @@ Describe 'Select-HerdrServer' {
         Select-HerdrServer -Process (New-Proc 2 1 "$exe") -SessionId 1 | Should -BeNullOrEmpty
     }
 
+    It '末尾が server で終わるだけの別のコマンドはサーバーとみなさない' {
+        Select-HerdrServer -Process (New-Proc 4 0 "$exe observer") -SessionId 0 | Should -BeNullOrEmpty
+    }
+
+    It '`status server --json` のようにサーバーを問い合わせるだけのコマンドはサーバーとみなさない' {
+        Select-HerdrServer -Process (New-Proc 5 0 "$exe status server --json") -SessionId 0 | Should -BeNullOrEmpty
+    }
+
     It 'コマンドラインが読めないプロセスはサーバーとみなさない' {
         Select-HerdrServer -Process (New-Proc 3 0 $null) -SessionId 0 | Should -BeNullOrEmpty
     }
@@ -46,6 +54,12 @@ Describe 'Test-HerdrServerRunning' {
         Test-HerdrServerRunning -StatusJson 'Access is denied. (os error 5)' | Should -BeFalse
     }
 
+    It 'running を含まない JSON は $null ではなく $false' {
+        $result = Test-HerdrServerRunning -StatusJson '{"status":"starting"}'
+        $result | Should -BeOfType [bool]
+        $result | Should -BeFalse
+    }
+
     It '出力が空なら $false' {
         Test-HerdrServerRunning -StatusJson '' | Should -BeFalse
     }
@@ -54,6 +68,10 @@ Describe 'Test-HerdrServerRunning' {
 Describe 'Get-HerdrTakeoverStep' {
     It 'デスクトップ側のサーバーが動いていれば Done' {
         Get-HerdrTakeoverStep -DesktopServerRunning $true -Attempt 1 -MaxAttempts 5 | Should -Be 'Done'
+    }
+
+    It '試行を使い切った後でもデスクトップ側のサーバーが動いていれば Done' {
+        Get-HerdrTakeoverStep -DesktopServerRunning $true -Attempt 9 -MaxAttempts 5 | Should -Be 'Done'
     }
 
     It '動いておらず試行が残っていれば Takeover' {

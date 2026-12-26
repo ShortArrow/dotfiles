@@ -19,6 +19,19 @@ Describe 'ConvertFrom-GpgSecretKeyListing' {
     It '鍵が無ければ空を返す' {
         ConvertFrom-GpgSecretKeyListing @() | Should -BeNullOrEmpty
     }
+
+    It 'uid が複数ある鍵は最初の uid だけを 1 行にする' {
+        $listing = @(
+            'sec:u:255:22:7B66415DC7B803DD:1728723173:::u:::scESC:::+::ed25519:::0:'
+            'uid:u::::1728863291::FPR1::First <a@b>::::::::::0:'
+            'uid:u::::1728863292::FPR2::Second <c@d>::::::::::0:'
+        )
+        ConvertFrom-GpgSecretKeyListing $listing | Should -Be @('7B66415DC7B803DD  First <a@b>')
+    }
+
+    It 'sec のない uid の行は出さない' {
+        ConvertFrom-GpgSecretKeyListing @('uid:u::::1::F::Orphan <x@y>::::::::::0:') | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'ConvertTo-SigningKeyValue' {
@@ -58,6 +71,22 @@ Describe 'Set-GitSigningKey' {
         Set-GitSigningKey
         Should -Invoke git -Times 1 -Exactly -ParameterFilter {
             "$args" -eq 'config user.signingkey 7B66415DC7B803DD'
+        }
+    }
+
+    It '書き込んだあと、結果の設定値を表示するために読み戻す' {
+        Mock fzf { '7B66415DC7B803DD  ShortArrow <x@y>' }
+        Set-GitSigningKey
+        Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+            "$args" -eq 'config user.signingkey'
+        }
+    }
+
+    It '鍵の一覧は解析できるコロン区切りで gpg に頼む' {
+        Mock fzf { '' }
+        Set-GitSigningKey
+        Should -Invoke gpg -Times 1 -Exactly -ParameterFilter {
+            '--list-secret-keys' -in $args -and '--with-colons' -in $args
         }
     }
 }

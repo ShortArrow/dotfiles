@@ -42,6 +42,79 @@ Describe 'ConvertTo-DownloadReport' {
     }
 }
 
+Describe 'Get-GitHubReleases' {
+    BeforeAll {
+        function New-ReleaseBatch([int]$Count) {
+            1..$Count | ForEach-Object { [pscustomobject]@{ tag_name = "v$_"; assets = @() } }
+        }
+    }
+
+    BeforeEach {
+        $script:savedToken = $env:GITHUB_TOKEN
+        $env:GITHUB_TOKEN = $null
+    }
+
+    AfterEach {
+        $env:GITHUB_TOKEN = $script:savedToken
+    }
+
+    It 'タグを指定すると、そのタグのリリースだけを 1 回の呼び出しで取る' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v1.2.3'; assets = @() } }
+
+        $result = @(Get-GitHubReleases -Repository 'owner/repo' -Tag 'v1.2.3')
+
+        $result.Count | Should -Be 1
+        $result[0].tag_name | Should -Be 'v1.2.3'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Uri -ceq 'https://api.github.com/repos/owner/repo/releases/tags/v1.2.3'
+        }
+    }
+
+    It 'タグが無ければ 1 ページ 100 件で、100 件に満たないページが来るまでたどって全部返す' {
+        Mock Invoke-RestMethod { New-ReleaseBatch 100 } -ParameterFilter { $Uri -like '*page=1' }
+        Mock Invoke-RestMethod { New-ReleaseBatch 3 } -ParameterFilter { $Uri -like '*page=2' }
+
+        $result = @(Get-GitHubReleases -Repository 'owner/repo')
+
+        $result.Count | Should -Be 103
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Uri -ceq 'https://api.github.com/repos/owner/repo/releases?per_page=100&page=1'
+        }
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Uri -ceq 'https://api.github.com/repos/owner/repo/releases?per_page=100&page=2'
+        }
+    }
+
+    It 'ちょうど 100 件のページの次は空のページを確かめてから終わる' {
+        Mock Invoke-RestMethod { New-ReleaseBatch 100 } -ParameterFilter { $Uri -like '*page=1' }
+        Mock Invoke-RestMethod { @() } -ParameterFilter { $Uri -like '*page=2' }
+
+        $result = @(Get-GitHubReleases -Repository 'owner/repo')
+
+        $result.Count | Should -Be 100
+        Should -Invoke Invoke-RestMethod -Times 2 -Exactly
+    }
+
+    It 'GITHUB_TOKEN があれば Bearer 認証を付け、無ければ認証ヘッダーを付けない' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v1'; assets = @() } }
+
+        Get-GitHubReleases -Repository 'owner/repo' -Tag 'v1' | Out-Null
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { -not $Headers.ContainsKey('Authorization') }
+
+        $env:GITHUB_TOKEN = 'secret-token'
+        Get-GitHubReleases -Repository 'owner/repo' -Tag 'v1' | Out-Null
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Headers.Authorization -ceq 'Bearer secret-token' }
+    }
+
+    It 'GitHub API の JSON 形式を Accept に指定する' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v1'; assets = @() } }
+
+        Get-GitHubReleases -Repository 'owner/repo' -Tag 'v1' | Out-Null
+
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Headers.Accept -ceq 'application/vnd.github+json' }
+    }
+}
+
 Describe 'Measure-TotalDownloads' {
     It '全リリースの合計を返す' {
         Measure-TotalDownloads -Releases $script:releases | Should -Be 18

@@ -93,4 +93,66 @@ Describe 'Merge-GlazewmConfig.ps1' {
 
         Get-Content -LiteralPath $destination | Should -Contain "      - window_process: { equals: 'one.exe' }"
     }
+
+    It 'stops with the missing path when the shared config is not there' {
+        $source = New-Source $shared @('one.exe')
+        Remove-Item -LiteralPath (Join-Path $source 'config.yaml')
+
+        { Invoke-Merge $source $destination } | Should -Throw '*Base config not found*config.yaml*'
+        $destination | Should -Not -Exist
+    }
+
+    It 'reports where it wrote and how many ignores it spliced in (<Count> -> <Tail>)' -TestCases @(
+        @{ Count = 0; Ignore = $null;               Tail = '(0 local ignores)' }
+        @{ Count = 1; Ignore = @('one.exe');        Tail = '(1 local ignore)' }
+        @{ Count = 2; Ignore = @('one.exe', 'two'); Tail = '(2 local ignores)' }
+    ) {
+        $source = New-Source $shared $Ignore
+
+        $report = & (Join-Path $source 'Merge-GlazewmConfig.ps1') -Destination $destination -NoReload 6>&1 | Out-String
+
+        $report.Trim() | Should -BeExactly "wrote $destination $Tail"
+    }
+
+    Context 'reloading the window manager' {
+        BeforeEach {
+            # A function outranks any glazewm.exe on PATH, so a real window
+            # manager is never asked to reload.
+            $global:GlazewmCalls = @()
+            function global:glazewm { $global:GlazewmCalls += , @($args) }
+        }
+
+        AfterEach {
+            Remove-Item -LiteralPath Function:\glazewm -ErrorAction SilentlyContinue
+            Remove-Variable -Name GlazewmCalls -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It 'asks a running window manager to reload the config it just wrote' {
+            $source = New-Source $shared @('one.exe')
+
+            $report = & (Join-Path $source 'Merge-GlazewmConfig.ps1') -Destination $destination 6>&1 | Out-String
+
+            $global:GlazewmCalls.Count | Should -Be 1
+            $global:GlazewmCalls[0] | Should -Be @('command', 'wm-reload-config')
+            $report | Should -MatchExactly '(?m)^reloaded\s*$'
+        }
+
+        It 'does not call the window manager when -NoReload is given' {
+            $source = New-Source $shared @('one.exe')
+
+            Invoke-Merge $source $destination
+
+            $global:GlazewmCalls.Count | Should -Be 0
+        }
+
+        It 'keeps the written config and says so when the window manager is not running' {
+            function global:glazewm { throw 'not running' }
+            $source = New-Source $shared @('one.exe')
+
+            $report = & (Join-Path $source 'Merge-GlazewmConfig.ps1') -Destination $destination 6>&1 | Out-String
+
+            $report | Should -Match 'not reloaded'
+            Get-Content -LiteralPath $destination | Should -Contain "      - window_process: { equals: 'one.exe' }"
+        }
+    }
 }

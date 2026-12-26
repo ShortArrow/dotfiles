@@ -69,4 +69,25 @@ Describe 'pathlint.toml' -Skip:(-not $script:pathlint) {
     It 'pwsh が PowerShell 7 以外から解決されたら落ちる' {
         Get-CheckKind -Order windowsApps, pwsh7 -Command pwsh | Should -BeLike 'ng_*'
     }
+
+    It 'farm のツール <Command> は farm から解決されれば通り、shim から解決されたら落ちる' -TestCases @(
+        @{ Command = 'node' }
+        @{ Command = 'pnpm' }
+        @{ Command = 'uv' }
+        @{ Command = 'fzf' }
+        @{ Command = 'fd' }
+        @{ Command = 'lazygit' }
+    ) {
+        Get-CheckKind -Order farm, shims -Command $Command | Should -BeExactly 'ok'
+        Get-CheckKind -Order shims, farm -Command $Command | Should -BeExactly 'ng_wrong_source'
+    }
+
+    It 'go が mise の shim から解決されたら落ちる' {
+        Get-CheckKind -Order shims, farm -Command go | Should -BeExactly 'ng_wrong_source'
+    }
+
+    It 'python3 は shim から解決されれば通り、WindowsApps のスタブから解決されたら落ちる' {
+        Get-CheckKind -Order shims, windowsApps -Command python3 | Should -BeExactly 'ok'
+        Get-CheckKind -Order windowsApps, shims -Command python3 | Should -BeExactly 'ng_wrong_source'
+    }
 }

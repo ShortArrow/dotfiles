@@ -56,6 +56,20 @@ Describe 'Resolve-FarmEntry' {
         $entry.Target | Should -Be $cmd
     }
 
+    It '実体そのものが .bat ならそれを呼ぶ' {
+        $bat = Join-Path $bin 'tool.bat'; New-Item -ItemType File -Path $bat | Out-Null
+        $entry = Resolve-FarmEntry -Name 'tool' -Target $bat
+        $entry.File | Should -Be 'tool.cmd'
+        $entry.Kind | Should -Be 'Wrapper'
+        $entry.Target | Should -Be $bat
+    }
+
+    It '拡張子なしの実体の隣に .cmd と .bat の両方があれば .cmd を呼ぶ' {
+        $script = Join-Path $bin 'both'
+        New-Item -ItemType File -Path $script, "$script.cmd", "$script.bat" | Out-Null
+        (Resolve-FarmEntry -Name 'both' -Target $script).Target | Should -Be "$script.cmd"
+    }
+
     It 'cmd から起動できる実体が無ければ $null' {
         $script = Join-Path $bin 'shonly'; New-Item -ItemType File -Path $script | Out-Null
         Resolve-FarmEntry -Name 'shonly' -Target $script | Should -BeNullOrEmpty
@@ -84,6 +98,15 @@ Describe 'Find-FarmTarget' {
         Find-FarmTarget -Name 'gemini' -BinPath $first | Should -Be (Join-Path $first 'gemini')
     }
 
+    It '同じ bin パスでは .exe、拡張子なし、.cmd、.bat の順に選ぶ' {
+        $files = 'x.exe', 'x', 'x.cmd', 'x.bat' | ForEach-Object { Join-Path $first $_ }
+        New-Item -ItemType File -Path $files | Out-Null
+        foreach ($expected in $files) {
+            Find-FarmTarget -Name 'x' -BinPath $first | Should -Be $expected
+            Remove-Item -LiteralPath $expected
+        }
+    }
+
     It 'どの bin パスにも無ければ $null' {
         Find-FarmTarget -Name 'none' -BinPath $first, (Join-Path $TestDrive 'missing') | Should -BeNullOrEmpty
     }
@@ -103,5 +126,25 @@ Describe 'New-FarmWrapperText と Get-FarmEntryTarget' {
         $file = Join-Path $TestDrive 'other.cmd'
         Set-Content -LiteralPath $file -Value '@echo hi'
         Get-FarmEntryTarget (Get-Item -LiteralPath $file) | Should -BeNullOrEmpty
+    }
+
+    It '実体を引数ごと渡さない行はラッパーとみなさない' {
+        $file = Join-Path $TestDrive 'partial.cmd'
+        Set-Content -LiteralPath $file -Value '@"C:\mise\x.exe" --fixed'
+        Get-FarmEntryTarget (Get-Item -LiteralPath $file) | Should -BeNullOrEmpty
+    }
+
+    It '先頭の 1 行だけでラッパーかどうかを決める' {
+        $file = Join-Path $TestDrive 'twolines.cmd'
+        Set-Content -LiteralPath $file -Value '@"C:\mise\x.exe" %*', 'echo more'
+        Get-FarmEntryTarget (Get-Item -LiteralPath $file) | Should -Be 'C:\mise\x.exe'
+    }
+
+    It 'シンボリックリンクはリンク先を返す' {
+        $real = Join-Path $TestDrive 'real.exe'
+        New-Item -ItemType File -Path $real | Out-Null
+        $link = Join-Path $TestDrive 'farm-link.exe'
+        New-Item -ItemType SymbolicLink -Path $link -Target $real | Out-Null
+        Get-FarmEntryTarget (Get-Item -LiteralPath $link -Force) | Should -Be $real
     }
 }
