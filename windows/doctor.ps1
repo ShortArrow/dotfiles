@@ -13,14 +13,6 @@ function Show-Result()
   Write-Host $($IsOK ? "OK" : "NG") -ForegroundColor $($IsOK ? "Green" : "Red") -NoNewline
   Write-Host "]: " -NoNewline
 }
-function Show-BooleanResult()
-{
-  param (
-    [bool]$ExpectedValue,
-    [bool]$ActualValue
-  )
-  Show-Result -IsOK ($ExpectedValue -eq $ActualValue)
-}
 function Show-CheckResult()
 {
   param (
@@ -143,7 +135,7 @@ function Show-HilightedList
   }
 }
 
-# Only Show
+# Display only (no OK/NG): the registry PATH entries
 $UserEnvPath = "HKCU:\Environment"
 Write-Host "User Environment Variables:" -ForegroundColor Cyan
 $UserEnvPathes = (Get-ItemPropertyValue -Path $UserEnvPath -Name Path) -split ';'
