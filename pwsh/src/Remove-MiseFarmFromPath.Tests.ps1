@@ -13,6 +13,11 @@ Describe 'Remove-MiseFarmFromPath' {
             Should -Be 'C:\a;C:\b'
     }
 
+    It 'FarmDir の指定に末尾の \ があっても同じ項目として除く' {
+        Remove-MiseFarmFromPath -Path 'C:\a;C:\farm;C:\b' -FarmDir 'C:\farm\' |
+            Should -Be 'C:\a;C:\b'
+    }
+
     It '他の項目は順序を変えずに残す' {
         Remove-MiseFarmFromPath -Path 'C:\z;C:\y;C:\x' -FarmDir 'C:\farm' |
             Should -Be 'C:\z;C:\y;C:\x'
