@@ -14,8 +14,38 @@ Describe 'ConvertFrom-WinGetPickLine' {
         ConvertFrom-WinGetPickLine "OpenAI.Codex`tCodex [1.2.3]" | Should -Be 'OpenAI.Codex'
     }
 
+    It 'Id の前後の空白は取り除く' {
+        ConvertFrom-WinGetPickLine "  OpenAI.Codex `tCodex [1.2.3]" | Should -BeExactly 'OpenAI.Codex'
+    }
+
     It '空行(fzf キャンセル)は $null を返す' {
         ConvertFrom-WinGetPickLine '' | Should -BeNullOrEmpty
+    }
+
+    It '空白だけの行も空文字列ではなく $null を返す' {
+        $null -eq (ConvertFrom-WinGetPickLine "  `t ") | Should -BeTrue
+    }
+}
+
+Describe 'Test-WinGetPackageId' {
+    It '単語文字・+・- をドットで区切った Id は受け入れる' -TestCases @(
+        @{ Id = 'Git.Git' }
+        @{ Id = 'Notepad++.Notepad++' }
+        @{ Id = 'Foo-Bar.Baz-Qux' }
+        @{ Id = 'Microsoft.VisualStudio.2022.Community' }
+        @{ Id = 'Single' }
+    ) {
+        Test-WinGetPackageId $Id | Should -BeTrue
+    }
+
+    It 'ドットの並びが崩れた Id と空は断る' -TestCases @(
+        @{ Id = '' }
+        @{ Id = '.Leading' }
+        @{ Id = 'Trailing.' }
+        @{ Id = 'Double..Dot' }
+        @{ Id = 'With Space.Pkg' }
+    ) {
+        Test-WinGetPackageId $Id | Should -BeFalse
     }
 }
 
@@ -54,6 +84,16 @@ Describe 'Show-WinGetPreview' {
         Show-WinGetPreview -Id $Id -CacheDir $cache -DelayMs 0 -Fetch $fetch |
             Should -BeNullOrEmpty
         $script:fetched | Should -BeNullOrEmpty
+    }
+
+    It 'キャッシュに無いときは DelayMs だけ待ってから取得する' {
+        $script:fetchedAt = $null
+        $timed = { param($Id, $Path) $script:fetchedAt = [datetime]::UtcNow; Set-Content -LiteralPath $Path -Value 'x' }
+        $start = [datetime]::UtcNow
+
+        Show-WinGetPreview -Id 'Slow.Pkg' -CacheDir $cache -DelayMs 300 -Fetch $timed | Out-Null
+
+        ($script:fetchedAt - $start).TotalMilliseconds | Should -BeGreaterOrEqual 250
     }
 
     It '取得が何も書かなければ空を返し、キャッシュも作らない' {
