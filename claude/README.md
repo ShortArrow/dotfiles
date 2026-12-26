@@ -61,14 +61,16 @@ by hand — it carries a secret.
 
 The sample declares that nothing this repository publishes carries an
 attribution trailer or a session link, both by setting `attribution` and by
-`PreToolUse` hooks that refuse a `git commit` or a `gh` command whose body
-contains one. The setting alone was not enough: `attribution.sessionUrl`
+`PreToolUse` hooks that refuse a `git commit` or a `gh` command whose command
+line contains one. The setting alone was not enough: `attribution.sessionUrl`
 only governs commits made from web and Remote Control sessions.
 
-The hooks match on the body, not on the subcommand, so `gh pr list` and
-`gh api` pass untouched while `issue`, `release` and `gist` are covered
-without naming each one. A commit or a pull request title may still say
-"claude" — only the trailer forms and the session URL are refused.
+The hooks match the whole command line, not a subcommand list, so `issue`,
+`release` and `gist` are covered without naming each one, and a `gh pr list`
+or `gh api` passes unless its text contains a trailer form or the session
+URL, a search for one included. A body read from a file is not seen. A commit
+or a pull request title may still say "claude" — only the trailer forms and
+the session URL are refused.
 
 Both shells are covered, because this same file turns the PowerShell tool
 on with `CLAUDE_CODE_USE_POWERSHELL_TOOL`. A guard on `Bash` alone leaves
@@ -117,7 +119,8 @@ names no gpg line for the user to type, and
 running one.
 
 The hook takes the key from the repository's `user.signingkey` and gpg
-from `gpg.program`, and stays silent for reads, pushes, `--no-gpg-sign`,
+from `gpg.program`, and stays silent for pushes, reads other than `git tag`
+(which is matched by name, so a tag listing is probed), `--no-gpg-sign`,
 repositories that do not sign, a key missing from the keyring, and
 directories outside a repository. It runs on both shells, for the same
 reason as the attribution guard.
@@ -174,8 +177,9 @@ does not carry it, because the sample travels to every machine.
 | WARN | ask | `Invoke-Command`, `Enter-PSSession`, `New-PSSession`; `psexec`; `Start-Process -Verb RunAs`; a write to `CurrentVersion\Run` or `RunOnce`; a write to `Start Menu\Programs\Startup` |
 | INFO | log, allow | a command run over `ssh` that names `powershell`, `schtasks`, `wmic` or `sc create` |
 
-Every hit, at every level, appends one line to
-`~/.claude/logs/command-policy.log` (time, level, labels, command), or to
+A command with any hit, at any level, appends one line to
+`~/.claude/logs/command-policy.log` (time, highest level, all labels,
+command), or to
 `$CLAUDE_COMMAND_POLICY_LOG` when that is set.
 
 A rule fires on the command a segment runs. The line is split at `;`,
@@ -226,8 +230,8 @@ high one into a confirmation. That is all it may do.
 - **Off unless the machine opts in.** The endpoint is one machine's
   arrangement, and the sample travels to every machine. The hook reads
   `~/.claude/systemone.env` (or the environment) and does nothing without
-  `SYSTEMONE_BASE_URL` and `SYSTEMONE_MODEL`, so a machine that cannot reach the model sends nothing
-  and waits for nothing. The `env` block of the sample is not the place:
+  `SYSTEMONE_BASE_URL` and `SYSTEMONE_MODEL`, so a machine that does not take
+  part sends nothing and waits for nothing. The `env` block of the sample is not the place:
   the merge replaces it whole.
 - **It asks the person, not the agent.** A judge that stops the agent and
   makes it redo work changes an open-ended loop in ways no log explains;
@@ -254,7 +258,10 @@ SYSTEMONE_KEEP_ALIVE=-1
 
 `SYSTEMONE_KEEP_ALIVE` keeps the model loaded, since a reload costs seconds
 where an answer costs tenths. The hook sends no credential: the endpoint
-is an Ollama on a machine of this user's, not a hosted service. What the model cannot judge is what the command text does not
+is an Ollama on a machine of this user's, not a hosted service. The command
+text itself is sent (up to 8000 characters) and logged unredacted, so a
+secret typed on the command line reaches the endpoint and the log. What the
+model cannot judge is what the command text does not
 show: a script or a container that posts somewhere looks harmless. The
 model reads the words, and the deterministic hooks stay the floor.
 [`judge-command.test.sh`](judge-command.test.sh) puts a fake `curl` on
@@ -268,7 +275,9 @@ to come from `--body-file`, and the file has to pass yomiyasu's
 `yomiyasu_check.py verify --final -`, run in the session's directory against
 the yomiyasu that `installed_plugins.json` names. verify only reads the run
 record, so the check costs no attempt. An inline Japanese `--body` is refused
-with the fix; an English body is left alone. When yomiyasu, Python or an
+with the fix; an inline `--body` counts the text after the flag, other
+arguments included, so an English body next to a Japanese `--title` can be
+refused. When yomiyasu, Python or an
 answer is missing, the command goes through, as the other guards do. The
 reason names the rule that fired and the fix in one line.
 
@@ -283,5 +292,5 @@ when `language` in `settings.json` is Japanese and a reply of 200 characters
 or more, code left out, is under 5% kana and kanji. The reason names the rule
 that fired and the fix in one line.
 
-`python claude/check-reply.test.py` passes the language in, so it reads no
-settings file.
+`python claude/check-reply.test.py` passes the language in, so it never reads
+the user's own `settings.json`; the settings tests use a temporary folder.

@@ -37,7 +37,8 @@ deny() {
   exit 0
 }
 
-# Only operations that create a signed object. Reads and pushes pass.
+# Only subcommands that may create a signed object are probed; `git tag` is
+# matched by name, so a tag listing is probed too. Pushes pass.
 printf '%s' "$command_line" | grep -Eq '(^|[;&|] *)git +(commit|merge|tag|rebase|cherry-pick|revert|am)\b' || exit 0
 printf '%s' "$command_line" | grep -Eq -- '--no-gpg-sign|--no-sign|gpgsign=false' && exit 0
 
