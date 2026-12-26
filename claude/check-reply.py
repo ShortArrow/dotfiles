@@ -1,7 +1,8 @@
 """Stop hook: send back a reply that breaks one of two rules the user kept correcting.
 
 1. A reply that says "run the next command" (次のコマンド, 次の 1 行, 次を打って)
-   must show it: inline code or a code block. Quoted spans are skipped, so a
+   must show it: any backtick in the reply counts as showing code, inline or
+   fenced, matched or not. Quoted spans are skipped, so a
    reply that talks about the phrase is not taken as using it.
 2. With the user's `language` setting Japanese, a reply of 200 or more
    characters must be at least 5% kana and kanji. Code, inline or fenced, is

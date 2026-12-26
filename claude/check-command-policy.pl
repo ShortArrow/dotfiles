@@ -4,8 +4,8 @@
 #
 # Reads the hook's tool_input JSON on stdin. Prints a deny decision for an
 # ERROR, an ask decision for a WARN, and nothing otherwise; silence is the
-# allow verdict. Every hit, at every level, appends one line to the log:
-#   time <TAB> level <TAB> labels <TAB> command (newlines as \n)
+# allow verdict. A command with any hit, at any level, appends one line to the log:
+#   time <TAB> highest level <TAB> labels (comma-joined) <TAB> command (newlines as \n)
 # The log is $CLAUDE_COMMAND_POLICY_LOG, or ~/.claude/logs/command-policy.log.
 #
 # A rule fires on the command a segment runs, not on a word anywhere in the

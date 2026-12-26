@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Corpus for check-machine-guards.sh: each line is  verdict<TAB>command.
-# "deny" expects a deny JSON on stdout; "allow" expects silence.
+# Corpus for check-machine-guards.sh: each check is a verdict and a command.
+# "deny" expects any output on stdout; "allow" expects silence.
 set -u
 
 script_dir="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-Move a project's directory while preserving `claude --resume` history (Windows counterpart of migrate-project.sh).
+Rename a project's Claude session-history directory and rewrite its recorded cwd, after the project itself was moved to a new path, so `claude --resume` keeps working (Windows counterpart of migrate-project.sh).
 
 .DESCRIPTION
 Claude Code stores per-project session logs under
-  %USERPROFILE%\.claude\projects\<path-with-':'-and-'\'-as-'-'>\
+  %USERPROFILE%\.claude\projects\<path with every non-alphanumeric character as '-'>\
 and each session .jsonl records the JSON-escaped absolute cwd as "cwd":"<path>".
 Moving a project to a new path orphans that history unless BOTH the directory
 name and the in-file cwd are rewritten. This script rewrites both.
