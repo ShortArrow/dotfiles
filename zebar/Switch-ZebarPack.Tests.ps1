@@ -20,6 +20,17 @@ Describe 'Set-ZebarPackLink' {
         $result.After | Should -Be $worktree.FullName
     }
 
+    It '返す After は、渡した文字列ではなくリンクに実際に記録された向き先' {
+        New-Item -ItemType SymbolicLink -Path $link -Target $released.FullName | Out-Null
+        $slashed = $worktree.FullName.Replace('\', '/')
+
+        $result = Set-ZebarPackLink -Link $link -Target $slashed
+
+        $recorded = (Get-Item $link -Force).Target
+        $result.After | Should -BeExactly $recorded
+        $result.After | Should -BeExactly $worktree.FullName
+    }
+
     It '張り替えても元の向き先の中身は消さない' {
         New-Item -ItemType File (Join-Path $released 'zpack.json') | Out-Null
         New-Item -ItemType SymbolicLink -Path $link -Target $released.FullName | Out-Null
