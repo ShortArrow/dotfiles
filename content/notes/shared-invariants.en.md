@@ -100,4 +100,4 @@ needed for it to work on Windows:
   `cygpath -m` first.
 
 The workflow runs the probes on ubuntu and on windows, and only when
-something under `nvim/**` has changed.
+something under `nvim/**` or the workflow file itself has changed.
