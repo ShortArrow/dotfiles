@@ -372,8 +372,9 @@ $selfDir = Get-Item -LiteralPath $PSScriptRoot
 while ($selfDir.LinkType -and $selfDir.Target) { $selfDir = Get-Item -LiteralPath (@($selfDir.Target)[0]) }
 $windowsDir = [IO.Path]::GetFullPath((Join-Path $selfDir.FullName '..\..\windows'))
 
-# The scan is filesystem-only (no spawns); repair costs one spawn per stale
-# tool, so it runs detached rather than blocking the prompt.
+# The scan is filesystem-only (no spawns); the repair is one background pwsh
+# that runs `mise bin-paths` once, so it runs detached rather than blocking
+# the prompt.
 if (-not $symlinksBlocked -and (Test-Path -LiteralPath $farmDir)) {
   $stranded = @(Get-ChildItem -LiteralPath $farmDir -File |
     Where-Object { $_.LinkType -and -not (Test-Path -LiteralPath (@($_.Target)[0])) })
