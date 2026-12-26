@@ -53,8 +53,8 @@ if os.getenv("WAYLAND_DISPLAY") or session == "wayland" then
 end
 ```
 
-`set_wl_clipboard` は `wl-copy` が入っているときだけ `vim.g.clipboard` を設定
-します。入っていなければ変数は空のままなので、続けて X11 の判定に進みます。
+`set_wl_clipboard` は `wl-copy` と `wl-paste` が両方入っているときだけ
+`vim.g.clipboard` を設定します。どちらかが無ければ変数は空のままなので、続けて X11 の判定に進みます。
 これは意図した動きです。Wayland のセッションでも XWayland 経由で `xclip` は
 動くので、最初に当てはまった環境で打ち切ると、使えるものを使わずに終わって
 しまいます。

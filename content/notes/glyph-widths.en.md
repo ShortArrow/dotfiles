@@ -73,7 +73,7 @@ table.insert(cellwidths, { 0xe700, 0xe7c5, 1 })
 table.insert(cellwidths, { 0xf0001, 0xf1af0, 1 })
 ```
 
-The Material Design Icons range alone covers about 110,000 codepoints, and
+The Material Design Icons range alone covers about 6,900 codepoints, and
 only a few dozen of them appear anywhere in this configuration. Declaring
 only the ones in use would mean that adding a new icon breaks the layout
 again until its codepoint is added to the list. Declaring the whole range
