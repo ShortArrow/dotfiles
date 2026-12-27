@@ -2,8 +2,8 @@
 #
 # contentDir については languages.en.toml と同じ。言語はファイル名の <name>.ja.md で決まる。
 
-languageName = "日本語"
-languageCode = "ja"
+label = "日本語"
+locale = "ja"
 title = "Dotfiles"
 weight = 2
 
