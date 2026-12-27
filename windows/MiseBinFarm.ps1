@@ -105,8 +105,9 @@ function Get-GlobalBinPath {
       a project that pins another version of a tool would move that tool's
       farm entry. It runs in GlobalDir instead, the folder a shell opened at
       home sees, and the caller's folder is restored afterwards. Throws when
-      mise fails or lists no path: a sync built on an empty list would prune
-      the whole farm.
+      mise fails, lists no path, or lists a folder that does not exist: a sync
+      built on such an answer would prune entries whose tools are only
+      missing from the answer.
     #>
     param([string]$GlobalDir = $HOME)
     Push-Location -LiteralPath $GlobalDir
@@ -114,7 +115,10 @@ function Get-GlobalBinPath {
         $paths = @(& mise bin-paths 2>$null | Where-Object { $_ })
         $code = $LASTEXITCODE
     } finally { Pop-Location }
-    if ($code -ne 0 -or -not $paths) { throw "mise bin-paths gave no bin path (exit code $code); the farm is left as it is" }
+    if ($code -ne 0) { throw "mise bin-paths failed (exit code $code); the farm is left as it is" }
+    if (-not $paths) { throw 'mise bin-paths gave no bin path; the farm is left as it is' }
+    $missing = @($paths | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Container) })
+    if ($missing) { throw "mise bin-paths listed a folder that does not exist: $($missing -join ', '); the farm is left as it is" }
     $paths
 }
 
@@ -169,6 +173,27 @@ function Get-FarmChanges {
     [pscustomobject]@{
         Create = $create; Update = $update; Prune = $prune
         Any = [bool]($create.Count + $update.Count + $prune.Count)
+    }
+}
+
+function Assert-FarmPlan {
+    <#
+    .SYNOPSIS
+      Throws when the plan would remove files and leave the farm with none.
+
+    .DESCRIPTION
+      A plan that empties the farm means the wanted list is wrong far more
+      often than every tool has gone, so a sync stops there. Emptying a farm
+      on purpose is done by hand.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Farm,
+        [Parameter(Mandatory)]$Changes
+    )
+    $existing = if (Test-Path -LiteralPath $Farm -PathType Container) { @(Get-ChildItem -LiteralPath $Farm -File).Count } else { 0 }
+    $left = $existing - @($Changes.Prune).Count + @($Changes.Create).Count
+    if (@($Changes.Prune).Count -gt 0 -and $left -eq 0) {
+        throw "the plan removes every file of the farm ($existing) and leaves none; the farm is left as it is"
     }
 }
 
@@ -227,7 +252,12 @@ function Backup-Farm {
     .DESCRIPTION
       The copy goes next to the farm, not inside it, so it is never on PATH.
       It is a copy and not a rename, which would leave the farm missing while
-      the sync runs. Only the newest Keep backups stay; nothing else is deleted.
+      the sync runs. The files are copied to a folder whose name is not a
+      backup's, and renamed once every one is in: a copy that fails midway
+      leaves nothing a restore could pick. Throws when the backup is not
+      there at the end. Of the other backups, the newest Keep - 1 stay (this
+      one is the Keep-th), so this run's backup is never the one deleted,
+      whatever the other names say; nothing else is deleted.
     #>
     param(
         [Parameter(Mandatory)][string]$Farm,
@@ -236,10 +266,22 @@ function Backup-Farm {
     if (-not (Test-Path -LiteralPath $Farm -PathType Container)) { return $null }
     $items = @(Get-ChildItem -LiteralPath $Farm -File -Force)
     if (-not $items) { return $null }
-    $backup = "$Farm.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss-fff')"
-    New-Item -ItemType Directory -Path $backup | Out-Null
-    foreach ($item in $items) { Copy-FarmEntry -Item $item -Destination (Join-Path $backup $item.Name) }
-    Get-FarmBackup -Farm $Farm | Select-Object -Skip $Keep | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force }
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+    $backup = "$Farm.bak-$stamp"
+    $partial = "$Farm.bak-partial-$stamp"
+    if ((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath $partial)) { throw "a backup of this name exists already: $backup" }
+    New-Item -ItemType Directory -Path $partial | Out-Null
+    try {
+        foreach ($item in $items) { Copy-FarmEntry -Item $item -Destination (Join-Path $partial $item.Name) }
+        Move-Item -LiteralPath $partial -Destination $backup
+        if (-not (Test-Path -LiteralPath $backup -PathType Container)) { throw "the backup was not made: $backup" }
+    } catch {
+        Remove-Item -LiteralPath $partial -Recurse -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    $current = [IO.Path]::GetFullPath($backup)
+    Get-FarmBackup -Farm $Farm | Where-Object { [IO.Path]::GetFullPath($_) -ne $current } |
+        Select-Object -Skip ([Math]::Max($Keep - 1, 0)) | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force }
     $backup
 }
 
@@ -252,15 +294,23 @@ function Restore-FarmBackup {
       Backup defaults to the newest one. The farm as it is now is copied
       aside first, so a restore can be undone the same way, and that copy
       prunes no older backup, so the one being restored is never the one
-      deleted. Throws, leaving the farm alone, when the backup is not there.
+      deleted. Throws, leaving the farm alone, when there is no backup, when
+      Backup is not one of this farm's backups (Get-FarmBackup) or when it
+      holds no file.
     #>
     param(
         [Parameter(Mandatory)][string]$Farm,
         [string]$Backup
     )
-    if (-not $Backup) { $Backup = Get-FarmBackup -Farm $Farm | Select-Object -First 1 }
-    if (-not $Backup -or -not (Test-Path -LiteralPath $Backup -PathType Container)) {
-        throw "no farm backup to restore: $Backup"
+    $known = @(Get-FarmBackup -Farm $Farm)
+    if (-not $Backup) { $Backup = $known | Select-Object -First 1 }
+    if (-not $Backup) { throw 'no farm backup to restore' }
+    $wanted = [IO.Path]::GetFullPath($Backup).TrimEnd('\', '/')
+    if (-not ($known | Where-Object { [IO.Path]::GetFullPath($_).TrimEnd('\', '/') -ieq $wanted })) {
+        throw "not a backup of this farm: $Backup"
+    }
+    if (-not (Get-ChildItem -LiteralPath $Backup -File -Force | Select-Object -First 1)) {
+        throw "the backup is empty: $Backup"
     }
     $previous = Backup-Farm -Farm $Farm -Keep ([int]::MaxValue)
     New-Item -ItemType Directory -Path $Farm -Force | Out-Null

@@ -8,16 +8,20 @@ BeforeAll {
     }
     function Set-FakeMise {
         # mise.cmd first on PATH: prints the folder it was run in, or nothing / fails.
-        param([ValidateSet('Cwd', 'Empty', 'Fail', 'Stderr')][string]$Behaviour)
+        # Returns the folder mise.cmd is in, which the Stderr, Fail and Mixed behaviours print as their one existing bin path.
+        param([ValidateSet('Cwd', 'Empty', 'Fail', 'Stderr', 'Missing', 'Mixed')][string]$Behaviour)
         $dir = New-TestDir
         $body = switch ($Behaviour) {
             'Cwd' { '@echo %CD%' }
             'Empty' { '@rem prints nothing' }
-            'Stderr' { "@echo C:\some\bin`n@echo a warning 1>&2" }
-            'Fail' { "@echo C:\some\bin`n@exit /b 3" }
+            'Stderr' { "@cd /d %~dp0`n@echo %CD%`n@echo a warning 1>&2" }
+            'Fail' { "@cd /d %~dp0`n@echo %CD%`n@exit /b 3" }
+            'Missing' { '@echo C:\no\such\bin\dir' }
+            'Mixed' { "@cd /d %~dp0`n@echo %CD%`n@echo C:\no\such\bin\dir" }
         }
         Set-Content -LiteralPath (Join-Path $dir 'mise.cmd') -Value $body -Encoding ascii
         $env:PATH = "$dir;$script:SavedPath"
+        $dir
     }
     function New-TestLink {
         param([string]$Path, [string]$Target)
@@ -145,7 +149,7 @@ Describe 'Get-GlobalBinPath' {
     AfterEach { $env:PATH = $script:SavedPath }
 
     It '呼び出し元のフォルダに関わらず、指定したグローバル側のフォルダで mise を実行する' {
-        Set-FakeMise Cwd
+        Set-FakeMise Cwd | Out-Null
         $global = New-TestDir; $project = New-TestDir
         Push-Location $project
         try { $paths = Get-GlobalBinPath -GlobalDir $global } finally { Pop-Location }
@@ -154,7 +158,7 @@ Describe 'Get-GlobalBinPath' {
     }
 
     It '実行が済んだら呼び出し元のフォルダに戻る' {
-        Set-FakeMise Cwd
+        Set-FakeMise Cwd | Out-Null
         $global = New-TestDir; $project = New-TestDir
         Push-Location $project
         try {
@@ -164,25 +168,35 @@ Describe 'Get-GlobalBinPath' {
     }
 
     It 'mise が bin パスを 1 つも返さなければ throw する' {
-        Set-FakeMise Empty
+        Set-FakeMise Empty | Out-Null
         { Get-GlobalBinPath -GlobalDir (New-TestDir) } | Should -Throw '*bin-paths*'
     }
 
     It 'mise が stderr に書くだけで正常終了なら、bin パスを返す' {
-        Set-FakeMise Stderr
-        Get-GlobalBinPath -GlobalDir (New-TestDir) | Should -Be 'C:\some\bin'
+        $bin = Set-FakeMise Stderr
+        Get-GlobalBinPath -GlobalDir (New-TestDir) | Should -Be $bin
     }
 
     It '直前の native コマンドが失敗していても、その終了コードを引き継がない' {
-        Set-FakeMise Stderr
+        $bin = Set-FakeMise Stderr
         cmd /c exit 5
         $LASTEXITCODE | Should -Be 5
-        Get-GlobalBinPath -GlobalDir (New-TestDir) | Should -Be 'C:\some\bin'
+        Get-GlobalBinPath -GlobalDir (New-TestDir) | Should -Be $bin
     }
 
-    It 'mise が異常終了したら throw する' {
-        Set-FakeMise Fail
-        { Get-GlobalBinPath -GlobalDir (New-TestDir) } | Should -Throw '*bin-paths*'
+    It 'mise が異常終了したら、終了コードを示して throw する' {
+        Set-FakeMise Fail | Out-Null
+        { Get-GlobalBinPath -GlobalDir (New-TestDir) } | Should -Throw '*exit code 3*'
+    }
+
+    It '返ってきた bin パスが 1 つでも無ければ、その場所を示して throw する' {
+        Set-FakeMise Mixed | Out-Null
+        { Get-GlobalBinPath -GlobalDir (New-TestDir) } | Should -Throw '*C:\no\such\bin\dir*'
+    }
+
+    It 'bin パスが全部無くても throw する' {
+        Set-FakeMise Missing | Out-Null
+        { Get-GlobalBinPath -GlobalDir (New-TestDir) } | Should -Throw '*C:\no\such\bin\dir*'
     }
 }
 
@@ -251,6 +265,23 @@ Describe 'Get-FarmChanges と Invoke-FarmChanges' {
         $changes.Prune.Count | Should -Be 0
     }
 
+    It '計画が farm の項目を全部消して何も残さないなら、throw する' {
+        $changes = Get-FarmChanges -Farm $farm -Wanted @{}
+        $changes.Prune.Count | Should -Be 3
+        { Assert-FarmPlan -Farm $farm -Changes $changes } | Should -Throw '*every*'
+    }
+
+    It '計画が一部を消して何かが残る、または新しい項目で置き換えるなら、throw しない' {
+        { Assert-FarmPlan -Farm $farm -Changes (Get-FarmChanges -Farm $farm -Wanted $wanted) } | Should -Not -Throw
+        $replaced = @{ 'fresh.exe' = $wanted['fresh.exe'] }
+        { Assert-FarmPlan -Farm $farm -Changes (Get-FarmChanges -Farm $farm -Wanted $replaced) } | Should -Not -Throw
+    }
+
+    It '空の farm に何も無い計画は、消すものが無いので throw しない' {
+        $empty = Join-Path $root 'empty'; New-Item -ItemType Directory -Path $empty | Out-Null
+        { Assert-FarmPlan -Farm $empty -Changes (Get-FarmChanges -Farm $empty -Wanted @{}) } | Should -Not -Throw
+    }
+
     It '適用すると farm が wanted と同じになり、件数を返す' {
         $changes = Get-FarmChanges -Farm $farm -Wanted $wanted
         $result = Invoke-FarmChanges -Farm $farm -Changes $changes
@@ -317,6 +348,71 @@ Describe 'Backup-Farm と Restore-FarmBackup' {
         $other = Join-Path $root 'bin.bak-0-mine'; New-Item -ItemType Directory -Path $other | Out-Null
         1..5 | ForEach-Object { Start-Sleep -Milliseconds 20; Backup-Farm -Farm $farm | Out-Null }
         Test-Path -LiteralPath $other | Should -BeTrue
+    }
+
+    It '名前の日時が今より後の退避が 3 つあっても、今回作った退避は消さずに返す' {
+        foreach ($stamp in '29990101-000000-001', '29990101-000000-002', '29990101-000000-003') {
+            $later = Join-Path $root "bin.bak-$stamp"; New-Item -ItemType Directory -Path $later | Out-Null
+            New-Item -ItemType File -Path (Join-Path $later 'x.exe') | Out-Null
+        }
+        $backup = Backup-Farm -Farm $farm
+        Test-Path -LiteralPath $backup -PathType Container | Should -BeTrue
+        Get-FarmState $backup | Should -Be $original
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 3
+    }
+
+    It '退避が作られていなければ throw する(書き込みへ進ませない)' {
+        Mock Move-Item { }
+        { Backup-Farm -Farm $farm } | Should -Throw '*backup*'
+    }
+
+    It '退避の途中で失敗したら throw し、復元の候補になる半端なフォルダを残さない' {
+        $good = Backup-Farm -Farm $farm
+        Start-Sleep -Milliseconds 20
+        $script:copies = 0
+        Mock Copy-FarmEntry { $script:copies++; if ($script:copies -ge 2) { throw 'disk full' } }
+        { Backup-Farm -Farm $farm } | Should -Throw '*disk full*'
+        @(Get-FarmBackup -Farm $farm) | Should -Be @($good)
+        @(Get-ChildItem -LiteralPath $root -Directory -Filter 'bin.bak-*').Count | Should -Be 1
+    }
+
+    It '退避の途中の置き場は、完成するまで退避の名前の形にしない' {
+        $script:seen = $null
+        Mock Copy-FarmEntry { $script:seen = @(Get-FarmBackup -Farm $farm).Count }
+        Backup-Farm -Farm $farm | Out-Null
+        $script:seen | Should -Be 0
+    }
+
+    It '復元に指定する退避は、この farm の退避の名前の形でなければ throw し、farm を変えない' {
+        $foreign = Join-Path $root 'somewhere'; New-Item -ItemType Directory -Path $foreign | Out-Null
+        New-Item -ItemType File -Path (Join-Path $foreign 'evil.exe') | Out-Null
+        $otherFarm = Join-Path $root 'other.bak-20200101-000000-000'; New-Item -ItemType Directory -Path $otherFarm | Out-Null
+        New-Item -ItemType File -Path (Join-Path $otherFarm 'evil.exe') | Out-Null
+        foreach ($bad in $foreign, $otherFarm, $tools) {
+            { Restore-FarmBackup -Farm $farm -Backup $bad } | Should -Throw '*backup*'
+        }
+        Get-FarmState $farm | Should -Be $original
+    }
+
+    It '復元に指定する退避が空なら throw し、farm を変えない' {
+        $empty = Join-Path $root 'bin.bak-20200101-000000-000'; New-Item -ItemType Directory -Path $empty | Out-Null
+        { Restore-FarmBackup -Farm $farm -Backup $empty } | Should -Throw '*empty*'
+        Get-FarmState $farm | Should -Be $original
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 1
+    }
+
+    It '指定なしで一番新しい退避が空なら throw し、farm を変えない' {
+        Backup-Farm -Farm $farm | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $root 'bin.bak-29990101-000000-000') | Out-Null
+        { Restore-FarmBackup -Farm $farm } | Should -Throw '*empty*'
+        Get-FarmState $farm | Should -Be $original
+    }
+
+    It '末尾に区切りがあっても、この farm の退避なら復元できる' {
+        $backup = Backup-Farm -Farm $farm
+        Remove-Item (Join-Path $farm 'java.exe')
+        Restore-FarmBackup -Farm $farm -Backup "$backup\" | Out-Null
+        Get-FarmState $farm | Should -Be $original
     }
 
     It '復元は farm を退避した時点の全項目に戻す(消した項目、足した項目、付け替えた項目)' {
@@ -445,7 +541,42 @@ Describe 'Sync-MiseBinFarm.ps1(偽の mise と一時フォルダで子プロセ�
         Clear-Content -LiteralPath (Join-Path $script:FakeHome 'bins.txt')
         $result = Start-FarmSync -Arguments @('-Farm', $farm)
         $result.Code | Should -Not -Be 0
+        $result.Text | Should -BeLike '*gave no bin path*'
         Get-FarmState $farm | Should -Be $state
         @(Get-FarmBackup -Farm $farm).Count | Should -Be 0
+    }
+
+    It 'mise が返した bin パスが存在しなければ、その場所を示して失敗し、farm にも退避にも触れない' {
+        New-TestLink (Join-Path $farm 'old.exe') (Join-Path $root 'tools\old.exe')
+        $state = Get-FarmState $farm
+        $gone = Join-Path $root 'tools\gone'
+        Set-Content -LiteralPath (Join-Path $script:FakeHome 'bins.txt') -Value $gone -Encoding ascii
+        $result = Start-FarmSync -Arguments @('-Farm', $farm)
+        $result.Code | Should -Not -Be 0
+        $result.Text | Should -BeLike "*$gone*"
+        Get-FarmState $farm | Should -Be $state
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 0
+    }
+
+    It '計画が farm の項目を全部消すなら失敗し、farm にも退避にも触れない' {
+        New-TestLink (Join-Path $farm 'old.exe') (Join-Path $root 'tools\old.exe')
+        $state = Get-FarmState $farm
+        $nothing = Join-Path $root 'tools\nothing'; New-Item -ItemType Directory -Path $nothing | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:FakeHome 'bins.txt') -Value $nothing -Encoding ascii
+        $result = Start-FarmSync -Arguments @('-Farm', $farm)
+        $result.Code | Should -Not -Be 0
+        $result.Text | Should -BeLike '*every*'
+        Get-FarmState $farm | Should -Be $state
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 0
+    }
+
+    It '-Restore -From に、この farm の退避でないフォルダを渡すと失敗し、farm に触れない' {
+        New-TestLink (Join-Path $farm 'old.exe') (Join-Path $root 'tools\old.exe')
+        $state = Get-FarmState $farm
+        $foreign = Join-Path $root 'foreign'; New-Item -ItemType Directory -Path $foreign | Out-Null
+        New-Item -ItemType File -Path (Join-Path $foreign 'evil.exe') | Out-Null
+        $result = Start-FarmSync -Arguments @('-Farm', $farm, '-Restore', '-From', $foreign)
+        $result.Code | Should -Not -Be 0
+        Get-FarmState $farm | Should -Be $state
     }
 }

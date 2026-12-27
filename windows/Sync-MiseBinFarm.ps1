@@ -43,8 +43,14 @@
 
   Before it changes anything the farm's files are copied to a sibling
   folder, <farm>.bak-<time>, and the newest three copies are kept. -Restore
-  puts the newest copy back (-From names another one); the farm as it was
-  is copied aside first, so a restore can be undone too.
+  puts the newest copy back (-From names another one, which has to be one
+  of this farm's copies and hold files); the farm as it was is copied aside
+  first, so a restore can be undone too. A copy is made under another name
+  and renamed when complete, so one that failed midway is never restored.
+
+  The sync stops, leaving the farm as it is, when mise fails, lists no bin
+  path or a folder that does not exist, or when the plan would remove every
+  file of the farm.
 #>
 param(
   [string]$Farm = (Join-Path $env:LOCALAPPDATA 'mise\bin'),
@@ -81,6 +87,7 @@ if (-not (Test-Path -LiteralPath $shims))
 
 $wanted = Get-FarmWanted -ShimsDir $shims -BinPath $binPaths -Exclude $exclude
 $changes = Get-FarmChanges -Farm $Farm -Wanted $wanted
+Assert-FarmPlan -Farm $Farm -Changes $changes
 if ($changes.Any)
 {
   $backup = Backup-Farm -Farm $Farm
