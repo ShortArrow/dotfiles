@@ -185,15 +185,28 @@ function Assert-FarmPlan {
       A plan that empties the farm means the wanted list is wrong far more
       often than every tool has gone, so a sync stops there. Emptying a farm
       on purpose is done by hand.
+
+      A plan that prunes more than half of the farm's files stops too, unless
+      AllowLargePrune is given. A partial answer from mise (one of two
+      versions listed) prunes the entries of what it left out and looks
+      like any other sync, so the share is the only signal there is. An upgrade
+      or an uninstall touches the entries of the tools concerned, a small
+      part of the farm, and half leaves room for a clean-up that is larger
+      than that; a bigger one is confirmed with the switch.
     #>
     param(
         [Parameter(Mandatory)][string]$Farm,
-        [Parameter(Mandatory)]$Changes
+        [Parameter(Mandatory)]$Changes,
+        [switch]$AllowLargePrune
     )
     $existing = if (Test-Path -LiteralPath $Farm -PathType Container) { @(Get-ChildItem -LiteralPath $Farm -File).Count } else { 0 }
-    $left = $existing - @($Changes.Prune).Count + @($Changes.Create).Count
-    if (@($Changes.Prune).Count -gt 0 -and $left -eq 0) {
+    $prune = @($Changes.Prune).Count
+    $left = $existing - $prune + @($Changes.Create).Count
+    if ($prune -gt 0 -and $left -eq 0) {
         throw "the plan removes every file of the farm ($existing) and leaves none; the farm is left as it is"
+    }
+    if (-not $AllowLargePrune -and $existing -gt 0 -and $prune * 2 -gt $existing) {
+        throw "the plan would prune $prune of $existing files of the farm, more than half, which an answer from mise that lists only some of the installed versions would also cause; the farm is left as it is. Check the bin paths, then run again with -AllowLargePrune if the plan is right"
     }
 }
 
@@ -296,7 +309,11 @@ function Restore-FarmBackup {
       prunes no older backup, so the one being restored is never the one
       deleted. Throws, leaving the farm alone, when there is no backup, when
       Backup is not one of this farm's backups (Get-FarmBackup) or when it
-      holds no file.
+      holds no file. A relative Backup is taken from the caller's folder.
+
+      When writing fails partway, the farm is put back from the copy made
+      before the restore, and the error names that copy; if putting it back
+      fails too, the error says so and still names the copy, which is whole.
     #>
     param(
         [Parameter(Mandatory)][string]$Farm,
@@ -305,18 +322,35 @@ function Restore-FarmBackup {
     $known = @(Get-FarmBackup -Farm $Farm)
     if (-not $Backup) { $Backup = $known | Select-Object -First 1 }
     if (-not $Backup) { throw 'no farm backup to restore' }
-    $wanted = [IO.Path]::GetFullPath($Backup).TrimEnd('\', '/')
+    $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Backup)
+    $wanted = $resolved.TrimEnd('\', '/')
     if (-not ($known | Where-Object { [IO.Path]::GetFullPath($_).TrimEnd('\', '/') -ieq $wanted })) {
-        throw "not a backup of this farm: $Backup"
+        throw "not a backup of this farm: $resolved"
     }
+    $Backup = $resolved
     if (-not (Get-ChildItem -LiteralPath $Backup -File -Force | Select-Object -First 1)) {
         throw "the backup is empty: $Backup"
     }
     $previous = Backup-Farm -Farm $Farm -Keep ([int]::MaxValue)
     New-Item -ItemType Directory -Path $Farm -Force | Out-Null
-    Get-ChildItem -LiteralPath $Farm -File -Force | Remove-Item -Force
-    foreach ($item in Get-ChildItem -LiteralPath $Backup -File -Force) {
-        Copy-FarmEntry -Item $item -Destination (Join-Path $Farm $item.Name)
+    try {
+        Get-ChildItem -LiteralPath $Farm -File -Force | Remove-Item -Force
+        foreach ($item in Get-ChildItem -LiteralPath $Backup -File -Force) {
+            Copy-FarmEntry -Item $item -Destination (Join-Path $Farm $item.Name)
+        }
+    } catch {
+        $reason = $_.Exception.Message
+        try {
+            Get-ChildItem -LiteralPath $Farm -File -Force | Remove-Item -Force
+            if ($previous) {
+                foreach ($item in Get-ChildItem -LiteralPath $previous -File -Force) {
+                    Copy-FarmEntry -Item $item -Destination (Join-Path $Farm $item.Name)
+                }
+            }
+        } catch {
+            throw "restore failed ($reason) and putting the farm back failed too ($($_.Exception.Message)); the farm as it was before the restore is in $previous"
+        }
+        throw "restore failed ($reason); the farm was put back as it was before the restore, and that copy is kept in $previous"
     }
     [pscustomobject]@{ Restored = $Backup; PreviousKept = $previous }
 }

@@ -271,10 +271,41 @@ Describe 'Get-FarmChanges と Invoke-FarmChanges' {
         { Assert-FarmPlan -Farm $farm -Changes $changes } | Should -Throw '*every*'
     }
 
-    It '計画が一部を消して何かが残る、または新しい項目で置き換えるなら、throw しない' {
+    It '全部消す計画は、-AllowLargePrune があっても throw する' {
+        $changes = Get-FarmChanges -Farm $farm -Wanted @{}
+        { Assert-FarmPlan -Farm $farm -Changes $changes -AllowLargePrune } | Should -Throw '*every*'
+    }
+
+    It '消すのが一部で、半分以下なら throw しない' {
         { Assert-FarmPlan -Farm $farm -Changes (Get-FarmChanges -Farm $farm -Wanted $wanted) } | Should -Not -Throw
+    }
+
+    It '消すのがちょうど半分なら throw しない(半分を超えたときだけ止める)' {
+        New-TestLink (Join-Path $farm 'stale2.exe') (Join-Path $old 'stale2.exe')
+        $half = @{ 'keep.exe' = $wanted['keep.exe']; 'moved.exe' = $wanted['moved.exe'] }
+        $changes = Get-FarmChanges -Farm $farm -Wanted $half
+        $changes.Prune.Count | Should -Be 2
+        { Assert-FarmPlan -Farm $farm -Changes $changes } | Should -Not -Throw
+    }
+
+    It '半分を超えて消す計画は、消す数と全体の数を示して throw し、-AllowLargePrune で通る' {
+        $mostly = @{ 'keep.exe' = $wanted['keep.exe'] }
+        $changes = Get-FarmChanges -Farm $farm -Wanted $mostly
+        $changes.Prune.Count | Should -Be 2
+        { Assert-FarmPlan -Farm $farm -Changes $changes } | Should -Throw '*prune 2 of 3*-AllowLargePrune*'
+        { Assert-FarmPlan -Farm $farm -Changes $changes -AllowLargePrune } | Should -Not -Throw
+    }
+
+    It '新しい項目で全部を置き換える計画は、消す割合が大きいので -AllowLargePrune が要る' {
         $replaced = @{ 'fresh.exe' = $wanted['fresh.exe'] }
-        { Assert-FarmPlan -Farm $farm -Changes (Get-FarmChanges -Farm $farm -Wanted $replaced) } | Should -Not -Throw
+        $changes = Get-FarmChanges -Farm $farm -Wanted $replaced
+        { Assert-FarmPlan -Farm $farm -Changes $changes } | Should -Throw '*-AllowLargePrune*'
+        { Assert-FarmPlan -Farm $farm -Changes $changes -AllowLargePrune } | Should -Not -Throw
+    }
+
+    It 'farm がまだ無いときは、消す割合を見ない' {
+        $changes = Get-FarmChanges -Farm (Join-Path $root 'absent') -Wanted $wanted
+        { Assert-FarmPlan -Farm (Join-Path $root 'absent') -Changes $changes } | Should -Not -Throw
     }
 
     It '空の farm に何も無い計画は、消すものが無いので throw しない' {
@@ -408,6 +439,43 @@ Describe 'Backup-Farm と Restore-FarmBackup' {
         Get-FarmState $farm | Should -Be $original
     }
 
+    It '復元の途中で書き込みに失敗したら、farm を復元前の状態に戻し、復元前の退避の場所をエラーに書く' {
+        $backup = Backup-Farm -Farm $farm
+        Remove-Item (Join-Path $farm 'java.exe')
+        New-TestLink (Join-Path $farm 'extra.exe') (Join-Path $tools 'extra.exe')
+        $beforeRestore = Get-FarmState $farm
+        Start-Sleep -Milliseconds 20
+        $script:RealCopy = (Get-Command Copy-FarmEntry).ScriptBlock
+        $script:bk = $backup; $script:n = 0
+        Mock Copy-FarmEntry { & $script:RealCopy -Item $Item -Destination $Destination }
+        Mock Copy-FarmEntry {
+            $script:n++
+            if ($script:n -ge 2) { throw 'disk full' }
+            & $script:RealCopy -Item $Item -Destination $Destination
+        } -ParameterFilter { $Item.FullName -like "$script:bk*" }
+        $thrown = $null
+        try { Restore-FarmBackup -Farm $farm -Backup $backup | Out-Null } catch { $thrown = $_.Exception.Message }
+        $thrown | Should -BeLike '*disk full*'
+        $previous = @(Get-FarmBackup -Farm $farm)[0]
+        $previous | Should -Not -Be $backup
+        $thrown | Should -BeLike "*$previous*"
+        Get-FarmState $farm | Should -Be $beforeRestore
+        Get-FarmState $previous | Should -Be $beforeRestore
+    }
+
+    It '相対パスで渡した退避も、今のフォルダを基準に解決して復元する' {
+        $backup = Backup-Farm -Farm $farm
+        Remove-Item (Join-Path $farm 'java.exe')
+        Push-Location $root
+        try { Restore-FarmBackup -Farm $farm -Backup (Split-Path $backup -Leaf) | Out-Null } finally { Pop-Location }
+        Get-FarmState $farm | Should -Be $original
+    }
+
+    It '相対パスの退避が退避でなければ、解決した場所をエラーに書く' {
+        Push-Location $root
+        try { { Restore-FarmBackup -Farm $farm -Backup 'tools' } | Should -Throw "*$tools*" } finally { Pop-Location }
+    }
+
     It '末尾に区切りがあっても、この farm の退避なら復元できる' {
         $backup = Backup-Farm -Farm $farm
         Remove-Item (Join-Path $farm 'java.exe')
@@ -475,6 +543,11 @@ Describe 'Sync-MiseBinFarm.ps1(偽の mise と一時フォルダで子プロセ�
             try { $out = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Sync-MiseBinFarm.ps1') @Arguments 2>&1 } finally { Pop-Location }
             [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($out | Out-String) }
         }
+        function Add-KeptLinks {
+            # rg.exe and fd.exe already as the sync wants them, so one stale link is a small share of the farm.
+            param([string]$Farm, [string]$Tools)
+            foreach ($name in 'rg', 'fd') { New-TestLink (Join-Path $Farm "$name.exe") (Join-Path $Tools "$name.exe") }
+        }
     }
 
     BeforeEach {
@@ -503,6 +576,7 @@ Describe 'Sync-MiseBinFarm.ps1(偽の mise と一時フォルダで子プロセ�
 
     It '変更があれば書く前に退避し、-Restore で退避した時点の全項目に戻る' {
         New-TestLink (Join-Path $farm 'old.exe') (Join-Path $root 'tools\old.exe')
+        Add-KeptLinks -Farm $farm -Tools $v1
         $before = Get-FarmState $farm
         (Start-FarmSync -Arguments @('-Farm', $farm)).Code | Should -Be 0
         Get-FarmState $farm | Should -Not -Be $before
@@ -566,6 +640,55 @@ Describe 'Sync-MiseBinFarm.ps1(偽の mise と一時フォルダで子プロセ�
         $result = Start-FarmSync -Arguments @('-Farm', $farm)
         $result.Code | Should -Not -Be 0
         $result.Text | Should -BeLike '*every*'
+        Get-FarmState $farm | Should -Be $state
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 0
+    }
+
+    It '一部しか返さない mise の答えで半分を超えて消す計画は失敗し、farm にも退避にも触れない。-AllowLargePrune なら通る' {
+        1..3 | ForEach-Object { New-TestLink (Join-Path $farm "old$_.exe") (Join-Path $root "tools\old$_.exe") }
+        $state = Get-FarmState $farm
+        $result = Start-FarmSync -Arguments @('-Farm', $farm)
+        $result.Code | Should -Not -Be 0
+        $result.Text | Should -BeLike '*-AllowLargePrune*'
+        Get-FarmState $farm | Should -Be $state
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 0
+        (Start-FarmSync -Arguments @('-Farm', $farm, '-AllowLargePrune')).Code | Should -Be 0
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 1
+        Get-FarmState @(Get-FarmBackup -Farm $farm)[0] | Should -Be $state
+    }
+
+    It '-WhatIf は何も書かず、退避も作らない' {
+        New-TestLink (Join-Path $farm 'old.exe') (Join-Path $root 'tools\old.exe')
+        Add-KeptLinks -Farm $farm -Tools $v1
+        $state = Get-FarmState $farm
+        $result = Start-FarmSync -Arguments @('-Farm', $farm, '-WhatIf')
+        $result.Code | Should -Be 0
+        $result.Text | Should -BeLike '*What if*'
+        $result.Text | Should -Not -BeLike '*copied to*'
+        Get-FarmState $farm | Should -Be $state
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 0
+    }
+
+    It '-Restore -WhatIf は farm を変えず、復元前の退避も作らない' {
+        New-TestLink (Join-Path $farm 'old.exe') (Join-Path $root 'tools\old.exe')
+        Add-KeptLinks -Farm $farm -Tools $v1
+        Start-FarmSync -Arguments @('-Farm', $farm) | Out-Null
+        $state = Get-FarmState $farm
+        $backups = @(Get-FarmBackup -Farm $farm)
+        $result = Start-FarmSync -Arguments @('-Farm', $farm, '-Restore', '-WhatIf')
+        $result.Code | Should -Be 0
+        $result.Text | Should -Not -BeLike '*restored from*'
+        Get-FarmState $farm | Should -Be $state
+        @(Get-FarmBackup -Farm $farm) | Should -Be $backups
+    }
+
+    It '綴りを誤ったスイッチは失敗し、同期を走らせない' {
+        New-TestLink (Join-Path $farm 'old.exe') (Join-Path $root 'tools\old.exe')
+        Add-KeptLinks -Farm $farm -Tools $v1
+        $state = Get-FarmState $farm
+        $result = Start-FarmSync -Arguments @('-Farm', $farm, '-Restroe')
+        $result.Code | Should -Not -Be 0
+        $result.Text | Should -BeLike '*Restroe*'
         Get-FarmState $farm | Should -Be $state
         @(Get-FarmBackup -Farm $farm).Count | Should -Be 0
     }

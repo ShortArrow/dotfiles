@@ -49,13 +49,18 @@
   and renamed when complete, so one that failed midway is never restored.
 
   The sync stops, leaving the farm as it is, when mise fails, lists no bin
-  path or a folder that does not exist, or when the plan would remove every
-  file of the farm.
+  path or a folder that does not exist, when the plan would remove every
+  file of the farm, or when it would prune more than half of them (a partial
+  answer from mise looks like that; -AllowLargePrune confirms the plan).
+  -WhatIf writes nothing, and a parameter name that does not exist is an
+  error instead of a sync that runs.
 #>
+[CmdletBinding(SupportsShouldProcess)]
 param(
   [string]$Farm = (Join-Path $env:LOCALAPPDATA 'mise\bin'),
   [switch]$Restore,
-  [string]$From
+  [string]$From,
+  [switch]$AllowLargePrune
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,9 +75,12 @@ if ($From -and -not $Restore)
 
 if ($Restore)
 {
-  $result = Restore-FarmBackup -Farm $Farm -Backup $From
-  Write-Host "farm: restored from $($result.Restored)"
-  if ($result.PreviousKept) { Write-Host "farm: the farm before the restore is kept in $($result.PreviousKept)" }
+  if ($PSCmdlet.ShouldProcess($Farm, 'copy the farm aside, then restore it from a backup'))
+  {
+    $result = Restore-FarmBackup -Farm $Farm -Backup $From
+    Write-Host "farm: restored from $($result.Restored)"
+    if ($result.PreviousKept) { Write-Host "farm: the farm before the restore is kept in $($result.PreviousKept)" }
+  }
   return
 }
 
@@ -87,12 +95,13 @@ if (-not (Test-Path -LiteralPath $shims))
 
 $wanted = Get-FarmWanted -ShimsDir $shims -BinPath $binPaths -Exclude $exclude
 $changes = Get-FarmChanges -Farm $Farm -Wanted $wanted
-Assert-FarmPlan -Farm $Farm -Changes $changes
-if ($changes.Any)
+Assert-FarmPlan -Farm $Farm -Changes $changes -AllowLargePrune:$AllowLargePrune
+$result = [pscustomobject]@{ Created = 0; Updated = 0; Pruned = 0 }
+if ($changes.Any -and $PSCmdlet.ShouldProcess($Farm, ("copy the farm aside, then create {0}, update {1} and prune {2} files" -f @($changes.Create).Count, @($changes.Update).Count, @($changes.Prune).Count)))
 {
   $backup = Backup-Farm -Farm $Farm
   if ($backup) { Write-Host "farm: the entries before this sync are copied to $backup (sync with -Restore to put them back)" }
+  $result = Invoke-FarmChanges -Farm $Farm -Changes $changes
 }
-$result = Invoke-FarmChanges -Farm $Farm -Changes $changes
 
 Write-Host ("farm: {0} entries ({1} created, {2} updated, {3} pruned)" -f $wanted.Count, $result.Created, $result.Updated, $result.Pruned)
