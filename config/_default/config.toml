@@ -1,7 +1,7 @@
 # config/_default/config.toml
 
 baseURL = "https://dotfiles.shortarrow.jp/"
-languageCode = "en"
+locale = "en"
 
 # English is served from the root and Japanese from /ja/. Setting
 # defaultContentLanguageInSubdir would move every English URL under /en/, so it
