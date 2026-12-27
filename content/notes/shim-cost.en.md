@@ -31,6 +31,7 @@ with the output discarded:
 
 Measured on 2026-12-27 with mise 2026.7.13, pwsh 7.6.11 and Windows build
 26300, by `windows/Measure-ShimCost.ps1`.
+The figures on this page are from this one machine and can differ on another.
 
 The shim path takes about 200 ms longer than the symlink. It starts two
 more processes, the shim and mise, and mise does its own work to resolve the
