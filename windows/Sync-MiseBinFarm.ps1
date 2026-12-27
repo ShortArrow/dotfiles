@@ -36,9 +36,20 @@
   ~/.cargo/bin, which mise lists as rust's bin path, is searched last: a
   `cargo install` left there would otherwise shadow the mise-managed tool
   of the same name, while a tool only cargo installed is still linked.
+
+  The bin paths come from the global mise configuration, so the result is
+  the same from any folder: a project that pins another version of a tool
+  does not move that tool's link.
+
+  Before it changes anything the farm's files are copied to a sibling
+  folder, <farm>.bak-<time>, and the newest three copies are kept. -Restore
+  puts the newest copy back (-From names another one); the farm as it was
+  is copied aside first, so a restore can be undone too.
 #>
 param(
-  [string]$Farm = (Join-Path $env:LOCALAPPDATA 'mise\bin')
+  [string]$Farm = (Join-Path $env:LOCALAPPDATA 'mise\bin'),
+  [switch]$Restore,
+  [string]$From
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,8 +57,21 @@ $ErrorActionPreference = 'Stop'
 
 $exclude = @('python*', 'pip*', 'cargo*', 'rustc*', 'rustup', 'rust-*', 'rustfmt', 'clippy*', 'rls', 'rustdoc')
 
+if ($From -and -not $Restore)
+{
+  throw '-From names the backup to restore, so it needs -Restore'
+}
+
+if ($Restore)
+{
+  $result = Restore-FarmBackup -Farm $Farm -Backup $From
+  Write-Host "farm: restored from $($result.Restored)"
+  if ($result.PreviousKept) { Write-Host "farm: the farm before the restore is kept in $($result.PreviousKept)" }
+  return
+}
+
 $cargoBin = Join-Path ($env:CARGO_HOME ?? (Join-Path $HOME '.cargo')) 'bin'
-$binPaths = @(& mise bin-paths 2>$null | Sort-Object -Stable { $_ -eq $cargoBin })
+$binPaths = @(Get-GlobalBinPath | Sort-Object -Stable { $_ -eq $cargoBin })
 
 $shims = Join-Path $env:LOCALAPPDATA 'mise\shims'
 if (-not (Test-Path -LiteralPath $shims))
@@ -55,47 +79,13 @@ if (-not (Test-Path -LiteralPath $shims))
   throw "mise shims directory not found: $shims"
 }
 
-New-Item -ItemType Directory -Path $Farm -Force | Out-Null
-
-$wanted = @{}
-foreach ($shim in Get-ChildItem -LiteralPath $shims -Filter '*.exe')
+$wanted = Get-FarmWanted -ShimsDir $shims -BinPath $binPaths -Exclude $exclude
+$changes = Get-FarmChanges -Farm $Farm -Wanted $wanted
+if ($changes.Any)
 {
-  $name = $shim.BaseName
-  if ($exclude | Where-Object { $name -like $_ }) { continue }
-
-  $target = Find-FarmTarget -Name $name -BinPath $binPaths
-  if (-not $target) { continue }
-
-  $entry = Resolve-FarmEntry -Name $name -Target $target
-  if ($entry) { $wanted[$entry.File] = $entry }
+  $backup = Backup-Farm -Farm $Farm
+  if ($backup) { Write-Host "farm: the entries before this sync are copied to $backup (sync with -Restore to put them back)" }
 }
+$result = Invoke-FarmChanges -Farm $Farm -Changes $changes
 
-$created = 0; $updated = 0; $pruned = 0
-foreach ($entry in $wanted.Values)
-{
-  $path = Join-Path $Farm $entry.File
-  $existing = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
-  if ($existing -and (Get-FarmEntryTarget $existing) -eq $entry.Target) { continue }
-  if ($existing) { Remove-Item -LiteralPath $path -Force; $updated++ } else { $created++ }
-  if ($entry.Kind -eq 'Link')
-  {
-    New-Item -ItemType SymbolicLink -Path $path -Target $entry.Target | Out-Null
-  } else
-  {
-    Set-Content -LiteralPath $path -Value (New-FarmWrapperText -Target $entry.Target) -Encoding ascii
-  }
-}
-
-foreach ($item in Get-ChildItem -LiteralPath $Farm -File)
-{
-  $target = Get-FarmEntryTarget $item
-  $stale = -not $wanted.ContainsKey($item.Name)
-  $broken = $target -and -not (Test-Path -LiteralPath $target)
-  if ($stale -or $broken)
-  {
-    Remove-Item -LiteralPath $item.FullName -Force
-    $pruned++
-  }
-}
-
-Write-Host ("farm: {0} entries ({1} created, {2} updated, {3} pruned)" -f $wanted.Count, $created, $updated, $pruned)
+Write-Host ("farm: {0} entries ({1} created, {2} updated, {3} pruned)" -f $wanted.Count, $result.Created, $result.Updated, $result.Pruned)

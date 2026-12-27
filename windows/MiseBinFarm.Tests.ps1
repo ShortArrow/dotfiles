@@ -1,5 +1,38 @@
 BeforeAll {
     . $PSScriptRoot/MiseBinFarm.ps1
+
+    function New-TestDir {
+        $dir = Join-Path (Convert-Path $TestDrive) ([guid]::NewGuid())
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $dir
+    }
+    function Set-FakeMise {
+        # mise.cmd first on PATH: prints the folder it was run in, or nothing / fails.
+        param([ValidateSet('Cwd', 'Empty', 'Fail', 'Stderr')][string]$Behaviour)
+        $dir = New-TestDir
+        $body = switch ($Behaviour) {
+            'Cwd' { '@echo %CD%' }
+            'Empty' { '@rem prints nothing' }
+            'Stderr' { "@echo C:\some\bin`n@echo a warning 1>&2" }
+            'Fail' { "@echo C:\some\bin`n@exit /b 3" }
+        }
+        Set-Content -LiteralPath (Join-Path $dir 'mise.cmd') -Value $body -Encoding ascii
+        $env:PATH = "$dir;$script:SavedPath"
+    }
+    function New-TestLink {
+        param([string]$Path, [string]$Target)
+        if (-not (Test-Path -LiteralPath $Target)) { New-Item -ItemType File -Path $Target -Force | Out-Null }
+        New-Item -ItemType SymbolicLink -Path $Path -Target $Target | Out-Null
+    }
+    function Get-FarmState {
+        # The farm as comparable text: one "name|kind|target" line per entry.
+        param([string]$Farm)
+        @(Get-ChildItem -LiteralPath $Farm -File -Force | Sort-Object Name | ForEach-Object {
+                $kind = if ($_.LinkType) { 'Link' } else { 'File' }
+                "$($_.Name)|$kind|$(Get-FarmEntryTarget $_)"
+            })
+    }
+    $script:SavedPath = $env:PATH
 }
 
 Describe 'Resolve-FarmEntry' {
@@ -103,5 +136,316 @@ Describe 'New-FarmWrapperText と Get-FarmEntryTarget' {
         $file = Join-Path $TestDrive 'other.cmd'
         Set-Content -LiteralPath $file -Value '@echo hi'
         Get-FarmEntryTarget (Get-Item -LiteralPath $file) | Should -BeNullOrEmpty
+    }
+}
+
+AfterAll { $env:PATH = $script:SavedPath }
+
+Describe 'Get-GlobalBinPath' {
+    AfterEach { $env:PATH = $script:SavedPath }
+
+    It '呼び出し元のフォルダに関わらず、指定したグローバル側のフォルダで mise を実行する' {
+        Set-FakeMise Cwd
+        $global = New-TestDir; $project = New-TestDir
+        Push-Location $project
+        try { $paths = Get-GlobalBinPath -GlobalDir $global } finally { Pop-Location }
+        $paths | Should -Be $global
+        $paths | Should -Not -Contain $project
+    }
+
+    It '実行が済んだら呼び出し元のフォルダに戻る' {
+        Set-FakeMise Cwd
+        $global = New-TestDir; $project = New-TestDir
+        Push-Location $project
+        try {
+            Get-GlobalBinPath -GlobalDir $global | Out-Null
+            (Get-Location).ProviderPath | Should -Be $project
+        } finally { Pop-Location }
+    }
+
+    It 'mise が bin パスを 1 つも返さなければ throw する' {
+        Set-FakeMise Empty
+        { Get-GlobalBinPath -GlobalDir (New-TestDir) } | Should -Throw '*bin-paths*'
+    }
+
+    It 'mise が stderr に書くだけで正常終了なら、bin パスを返す' {
+        Set-FakeMise Stderr
+        Get-GlobalBinPath -GlobalDir (New-TestDir) | Should -Be 'C:\some\bin'
+    }
+
+    It '直前の native コマンドが失敗していても、その終了コードを引き継がない' {
+        Set-FakeMise Stderr
+        cmd /c exit 5
+        $LASTEXITCODE | Should -Be 5
+        Get-GlobalBinPath -GlobalDir (New-TestDir) | Should -Be 'C:\some\bin'
+    }
+
+    It 'mise が異常終了したら throw する' {
+        Set-FakeMise Fail
+        { Get-GlobalBinPath -GlobalDir (New-TestDir) } | Should -Throw '*bin-paths*'
+    }
+}
+
+Describe 'Get-FarmWanted' {
+    BeforeEach {
+        $shims = New-TestDir; $plain = New-TestDir; $jdk = New-TestDir
+        $bin = $plain, $jdk
+        foreach ($name in 'rg', 'java', 'python', 'orphan') { New-Item -ItemType File -Path (Join-Path $shims "$name.exe") | Out-Null }
+        New-Item -ItemType File -Path (Join-Path $plain 'rg.exe'), (Join-Path $plain 'python.exe'), (Join-Path $jdk 'java.exe'), (Join-Path $jdk 'java.dll') | Out-Null
+    }
+
+    It '実体のあるツールだけを、シムと同じ名前の項目にする' {
+        $wanted = Get-FarmWanted -ShimsDir $shims -BinPath $bin -Exclude @()
+        $wanted.Keys | Should -Contain 'rg.exe'
+        $wanted['rg.exe'].Target | Should -Be (Join-Path $plain 'rg.exe')
+        $wanted.Keys | Should -Not -Contain 'orphan.exe'
+    }
+
+    It '隣に DLL がある exe は項目にしない' {
+        $keys = (Get-FarmWanted -ShimsDir $shims -BinPath $bin -Exclude @()).Keys
+        $keys | Should -Contain 'rg.exe'
+        $keys | Should -Not -Contain 'java.exe'
+    }
+
+    It '除外パターンに当たる名前は項目にしない' {
+        $keys = (Get-FarmWanted -ShimsDir $shims -BinPath $bin -Exclude @('python*')).Keys
+        $keys | Should -Contain 'rg.exe'
+        $keys | Should -Not -Contain 'python.exe'
+    }
+}
+
+Describe 'Get-FarmChanges と Invoke-FarmChanges' {
+    BeforeEach {
+        $root = New-TestDir
+        $farm = Join-Path $root 'bin'; New-Item -ItemType Directory -Path $farm | Out-Null
+        $old = Join-Path $root 'old'; $new = Join-Path $root 'new'
+        New-Item -ItemType Directory -Path $old, $new | Out-Null
+        New-Item -ItemType File -Path (Join-Path $new 'keep.exe'), (Join-Path $new 'moved.exe'), (Join-Path $new 'fresh.exe') | Out-Null
+        New-TestLink (Join-Path $farm 'keep.exe') (Join-Path $new 'keep.exe')
+        New-TestLink (Join-Path $farm 'moved.exe') (Join-Path $old 'moved.exe')
+        New-TestLink (Join-Path $farm 'stale.exe') (Join-Path $old 'stale.exe')
+        $wanted = @{}
+        foreach ($name in 'keep', 'moved', 'fresh') {
+            $wanted["$name.exe"] = [pscustomobject]@{ File = "$name.exe"; Kind = 'Link'; Target = Join-Path $new "$name.exe" }
+        }
+        $wanted['run.cmd'] = [pscustomobject]@{ File = 'run.cmd'; Kind = 'Wrapper'; Target = Join-Path $new 'run.bat' }
+    }
+
+    It '無い項目は Create、実体が変わった項目は Update、要らない項目は Prune に分ける' {
+        $changes = Get-FarmChanges -Farm $farm -Wanted $wanted
+        @($changes.Create.File) | Should -Be @('fresh.exe', 'run.cmd')
+        @($changes.Update.File) | Should -Be @('moved.exe')
+        @($changes.Prune.Name) | Should -Be @('stale.exe')
+        $changes.Any | Should -BeTrue
+    }
+
+    It '変わるものが無ければ Any は偽' {
+        $same = @{ 'keep.exe' = $wanted['keep.exe'] }
+        Remove-Item (Join-Path $farm 'moved.exe'), (Join-Path $farm 'stale.exe')
+        (Get-FarmChanges -Farm $farm -Wanted $same).Any | Should -BeFalse
+    }
+
+    It 'farm がまだ無ければ全項目が Create' {
+        $changes = Get-FarmChanges -Farm (Join-Path $root 'absent') -Wanted $wanted
+        $changes.Create.Count | Should -Be 4
+        $changes.Prune.Count | Should -Be 0
+    }
+
+    It '適用すると farm が wanted と同じになり、件数を返す' {
+        $changes = Get-FarmChanges -Farm $farm -Wanted $wanted
+        $result = Invoke-FarmChanges -Farm $farm -Changes $changes
+        ($result.Created, $result.Updated, $result.Pruned) -join ',' | Should -Be '2,1,1'
+        Get-FarmState $farm | Should -Be @(
+            "fresh.exe|Link|$(Join-Path $new 'fresh.exe')",
+            "keep.exe|Link|$(Join-Path $new 'keep.exe')",
+            "moved.exe|Link|$(Join-Path $new 'moved.exe')",
+            "run.cmd|File|$(Join-Path $new 'run.bat')")
+        Get-Content -LiteralPath (Join-Path $farm 'run.cmd') -TotalCount 1 | Should -Be (New-FarmWrapperText -Target (Join-Path $new 'run.bat'))
+    }
+}
+
+Describe 'Backup-Farm と Restore-FarmBackup' {
+    BeforeEach {
+        $root = New-TestDir
+        $farm = Join-Path $root 'bin'; New-Item -ItemType Directory -Path $farm | Out-Null
+        $tools = Join-Path $root 'tools'; New-Item -ItemType Directory -Path $tools | Out-Null
+        New-TestLink (Join-Path $farm 'rg.exe') (Join-Path $tools 'rg.exe')
+        New-TestLink (Join-Path $farm 'java.exe') (Join-Path $tools 'java.exe')
+        Set-Content -LiteralPath (Join-Path $farm 'npm.cmd') -Value (New-FarmWrapperText -Target (Join-Path $tools 'npm.cmd')) -Encoding ascii
+        $original = Get-FarmState $farm
+    }
+
+    It '退避は全項目を、同じ種類・同じ実体のまま別フォルダに複製し、元の farm は変えない' {
+        $backup = Backup-Farm -Farm $farm
+        $backup | Should -BeLike "$farm.bak-*"
+        Get-FarmState $backup | Should -Be $original
+        Get-FarmState $farm | Should -Be $original
+    }
+
+    It '退避先は PATH に載る farm の外に作る' {
+        $backup = Backup-Farm -Farm $farm
+        (Split-Path $backup -Parent) | Should -Be $root
+        $backup | Should -Not -BeLike "$farm\*"
+    }
+
+    It '空の farm と無い farm は退避するものが無いので $null' {
+        Backup-Farm -Farm (Join-Path $root 'absent') | Should -BeNullOrEmpty
+        $empty = Join-Path $root 'empty'; New-Item -ItemType Directory -Path $empty | Out-Null
+        Backup-Farm -Farm $empty | Should -BeNullOrEmpty
+        Get-ChildItem -LiteralPath $root -Directory -Filter '*.bak-*' | Should -BeNullOrEmpty
+    }
+
+    It '壊れたリンクと読み取り専用のファイルも、退避して復元できる' {
+        New-Item -ItemType SymbolicLink -Path (Join-Path $farm 'dangling.exe') -Target (Join-Path $tools 'missing.exe') | Out-Null
+        Set-ItemProperty -LiteralPath (Join-Path $farm 'npm.cmd') -Name IsReadOnly -Value $true
+        $state = Get-FarmState $farm
+        $backup = Backup-Farm -Farm $farm
+        Get-FarmState $backup | Should -Be $state
+        Get-ChildItem -LiteralPath $farm -File | ForEach-Object { Set-ItemProperty -LiteralPath $_.FullName -Name IsReadOnly -Value $false }
+        Remove-Item (Join-Path $farm 'rg.exe'), (Join-Path $farm 'dangling.exe')
+        Restore-FarmBackup -Farm $farm -Backup $backup | Out-Null
+        Get-FarmState $farm | Should -Be $state
+    }
+
+    It '退避は新しい順に 3 つだけ残し、古いものから消す' {
+        $made = 1..5 | ForEach-Object { Start-Sleep -Milliseconds 20; Backup-Farm -Farm $farm }
+        $left = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'bin.bak-*' | Sort-Object Name | ForEach-Object FullName)
+        $left | Should -Be @($made[2], $made[3], $made[4])
+    }
+
+    It '退避の名前の形をしていないフォルダは消さない' {
+        $other = Join-Path $root 'bin.bak-0-mine'; New-Item -ItemType Directory -Path $other | Out-Null
+        1..5 | ForEach-Object { Start-Sleep -Milliseconds 20; Backup-Farm -Farm $farm | Out-Null }
+        Test-Path -LiteralPath $other | Should -BeTrue
+    }
+
+    It '復元は farm を退避した時点の全項目に戻す(消した項目、足した項目、付け替えた項目)' {
+        $backup = Backup-Farm -Farm $farm
+        Remove-Item (Join-Path $farm 'java.exe'), (Join-Path $farm 'npm.cmd')
+        New-TestLink (Join-Path $farm 'extra.exe') (Join-Path $tools 'extra.exe')
+        Remove-Item (Join-Path $farm 'rg.exe'); New-TestLink (Join-Path $farm 'rg.exe') (Join-Path $tools 'other.exe')
+        Restore-FarmBackup -Farm $farm -Backup $backup | Out-Null
+        Get-FarmState $farm | Should -Be $original
+    }
+
+    It '復元に指定が無ければ一番新しい退避から戻す' {
+        Backup-Farm -Farm $farm | Out-Null
+        Remove-Item (Join-Path $farm 'java.exe')
+        Start-Sleep -Milliseconds 20
+        Backup-Farm -Farm $farm | Out-Null
+        Remove-Item (Join-Path $farm 'rg.exe')
+        Restore-FarmBackup -Farm $farm | Out-Null
+        Get-FarmState $farm | Should -Be @($original | Where-Object { $_ -notlike 'java.exe*' })
+    }
+
+    It '復元の前にも今の farm を退避するので、復元そのものも取り消せる' {
+        $backup = Backup-Farm -Farm $farm
+        Remove-Item (Join-Path $farm 'java.exe')
+        $beforeRestore = Get-FarmState $farm
+        $result = Restore-FarmBackup -Farm $farm -Backup $backup
+        Get-FarmState $result.PreviousKept | Should -Be $beforeRestore
+    }
+
+    It '最も古い退避を復元しても、その退避は消えない' {
+        $first = Backup-Farm -Farm $farm
+        1..2 | ForEach-Object { Start-Sleep -Milliseconds 20; Backup-Farm -Farm $farm | Out-Null }
+        Restore-FarmBackup -Farm $farm -Backup $first | Out-Null
+        Test-Path -LiteralPath $first | Should -BeTrue
+    }
+
+    It '存在しない退避を指定したら throw し、farm を変えない' {
+        { Restore-FarmBackup -Farm $farm -Backup (Join-Path $root 'nothing') } | Should -Throw
+        Get-FarmState $farm | Should -Be $original
+    }
+
+    It '全体の流れ: 変更を適用する前に退避し、適用後に復元すると元の全項目が戻る' {
+        $wanted = @{ 'only.exe' = [pscustomobject]@{ File = 'only.exe'; Kind = 'Link'; Target = Join-Path $tools 'only.exe' } }
+        New-Item -ItemType File -Path (Join-Path $tools 'only.exe') | Out-Null
+        $changes = Get-FarmChanges -Farm $farm -Wanted $wanted
+        $backup = Backup-Farm -Farm $farm
+        Invoke-FarmChanges -Farm $farm -Changes $changes | Out-Null
+        (Get-FarmState $farm).Count | Should -Be 1
+        Restore-FarmBackup -Farm $farm -Backup $backup | Out-Null
+        Get-FarmState $farm | Should -Be $original
+    }
+}
+
+Describe 'Sync-MiseBinFarm.ps1(偽の mise と一時フォルダで子プロセスとして実行)' {
+    BeforeAll {
+        function Start-FarmSync {
+            # Runs the real script in a child pwsh whose home, LOCALAPPDATA and mise are the fixtures.
+            param([string[]]$Arguments = @(), [string]$From = $script:FakeHome)
+            Push-Location $From
+            try { $out = & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Sync-MiseBinFarm.ps1') @Arguments 2>&1 } finally { Pop-Location }
+            [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($out | Out-String) }
+        }
+    }
+
+    BeforeEach {
+        $root = New-TestDir
+        $script:FakeHome = Join-Path $root 'home'; $localAppData = Join-Path $root 'lad'
+        $shims = Join-Path $localAppData 'mise\shims'; $farm = Join-Path $localAppData 'mise\bin'
+        $v1 = Join-Path $root 'tools\v1'; $v2 = Join-Path $root 'tools\v2'
+        New-Item -ItemType Directory -Path $script:FakeHome, $shims, $farm, $v1, $v2 | Out-Null
+        foreach ($dir in $v1, $v2) { New-Item -ItemType File -Path (Join-Path $dir 'rg.exe'), (Join-Path $dir 'fd.exe') | Out-Null }
+        New-Item -ItemType File -Path (Join-Path $shims 'rg.exe'), (Join-Path $shims 'fd.exe') | Out-Null
+        # The fake mise lists the bin paths found in bins.txt of the folder it runs in.
+        $fakeDir = New-TestDir
+        Set-Content -LiteralPath (Join-Path $fakeDir 'mise.cmd') -Value '@type bins.txt' -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $script:FakeHome 'bins.txt') -Value $v1 -Encoding ascii
+        $project = Join-Path $root 'project'; New-Item -ItemType Directory -Path $project | Out-Null
+        Set-Content -LiteralPath (Join-Path $project 'bins.txt') -Value $v2 -Encoding ascii
+        $env:PATH = "$fakeDir;$script:SavedPath"
+        $savedEnv = @{ USERPROFILE = $env:USERPROFILE; LOCALAPPDATA = $env:LOCALAPPDATA }
+        $env:USERPROFILE = $script:FakeHome; $env:LOCALAPPDATA = $localAppData
+    }
+
+    AfterEach {
+        $env:PATH = $script:SavedPath
+        $env:USERPROFILE = $savedEnv.USERPROFILE; $env:LOCALAPPDATA = $savedEnv.LOCALAPPDATA
+    }
+
+    It '変更があれば書く前に退避し、-Restore で退避した時点の全項目に戻る' {
+        New-TestLink (Join-Path $farm 'old.exe') (Join-Path $root 'tools\old.exe')
+        $before = Get-FarmState $farm
+        (Start-FarmSync -Arguments @('-Farm', $farm)).Code | Should -Be 0
+        Get-FarmState $farm | Should -Not -Be $before
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 1
+        Get-FarmState @(Get-FarmBackup -Farm $farm)[0] | Should -Be $before
+        (Start-FarmSync -Arguments @('-Farm', $farm, '-Restore')).Code | Should -Be 0
+        Get-FarmState $farm | Should -Be $before
+    }
+
+    It '変更が無ければ退避を作らない' {
+        Start-FarmSync -Arguments @('-Farm', $farm) | Out-Null
+        Get-FarmBackup -Farm $farm | ForEach-Object { Remove-Item -LiteralPath $_ -Recurse -Force }
+        $state = Get-FarmState $farm
+        (Start-FarmSync -Arguments @('-Farm', $farm)).Code | Should -Be 0
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 0
+        Get-FarmState $farm | Should -Be $state
+    }
+
+    It '実行するフォルダの設定が違っても、リンク先はグローバル側の設定で決まる' {
+        Start-FarmSync -Arguments @('-Farm', $farm) -From (Join-Path $root 'project') | Out-Null
+        (Get-Item -LiteralPath (Join-Path $farm 'rg.exe')).Target | Should -Be (Join-Path $root 'tools\v1\rg.exe')
+    }
+
+    It '-From だけで -Restore が無ければ失敗し、farm に触れない' {
+        New-TestLink (Join-Path $farm 'old.exe') (Join-Path $root 'tools\\old.exe')
+        $state = Get-FarmState $farm
+        $result = Start-FarmSync -Arguments @('-Farm', $farm, '-From', (Join-Path $root 'anything'))
+        $result.Code | Should -Not -Be 0
+        $result.Text | Should -BeLike '*-Restore*'
+        Get-FarmState $farm | Should -Be $state
+    }
+
+    It 'mise が bin パスを返さなければ失敗し、farm にも退避にも触れない' {
+        New-TestLink (Join-Path $farm 'old.exe') (Join-Path $root 'tools\old.exe')
+        $state = Get-FarmState $farm
+        Clear-Content -LiteralPath (Join-Path $script:FakeHome 'bins.txt')
+        $result = Start-FarmSync -Arguments @('-Farm', $farm)
+        $result.Code | Should -Not -Be 0
+        Get-FarmState $farm | Should -Be $state
+        @(Get-FarmBackup -Farm $farm).Count | Should -Be 0
     }
 }
