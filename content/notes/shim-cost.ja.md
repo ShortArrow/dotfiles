@@ -29,8 +29,7 @@ summary: "ここで mise 管理のツールを symlink 経由で起動してい�
 | `cmd /c exit`（cmd.exe を起動して終了するまでの時間） | 39 ms | 37–41 ms |
 
 2026-12-27 に mise 2026.7.13、pwsh 7.6.11、Windows ビルド 26300 の環境で、
-`windows/Measure-ShimCost.ps1` を使って測りました。同じスクリプトをもう一度
-実行したときの中央値は、shim 経由で 229 ms、symlink 経由で 16 ms でした。
+`windows/Measure-ShimCost.ps1` を使って測りました。
 
 shim 経由では symlink 経由より約 200 ms 長くかかります。shim と mise の
 2 つのプロセスが余分に起動し、mise 自体もバージョンを解決する処理をします。

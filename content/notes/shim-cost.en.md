@@ -30,8 +30,7 @@ with the output discarded:
 | `cmd /c exit`, starting cmd.exe and exiting | 39 ms | 37–41 ms |
 
 Measured on 2026-12-27 with mise 2026.7.13, pwsh 7.6.11 and Windows build
-26300, by `windows/Measure-ShimCost.ps1`. A second run of the same script gave
-medians of 229 ms through the shim and 16 ms through the symlink.
+26300, by `windows/Measure-ShimCost.ps1`.
 
 The shim path takes about 200 ms longer than the symlink. It starts two
 more processes, the shim and mise, and mise does its own work to resolve the
