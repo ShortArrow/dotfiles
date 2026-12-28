@@ -193,6 +193,45 @@ class TheLauncherItself(Installed):
         self.assertEqual(done.returncode, 2)
         self.assertFalse((outside / 'scripts' / 'ran').exists())
 
+    def link_into_plugins(self, outside):
+        """A link inside plugins/ that points at outside: a symbolic link where the platform allows
+        it, a junction on Windows, or None when neither can be made here."""
+        link = self.config / 'plugins' / 'cache' / 'linked'
+        try:
+            os.symlink(outside, link, target_is_directory=True)
+            return link
+        except (OSError, NotImplementedError):
+            pass
+        if os.name == 'nt':
+            made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(outside)], capture_output=True)
+            if made.returncode == 0:
+                return link
+        return None
+
+    def test_a_link_inside_the_plugin_folder_that_points_outside_is_refused(self):
+        outside = self.root / 'linked-target'
+        (outside / 'scripts').mkdir(parents=True)
+        (outside / 'scripts' / 'yomiyasu_check.py').write_text(
+            (self.evil() / 'yomiyasu_check.py').read_text(encoding='utf-8'), encoding='utf-8')
+        link = self.link_into_plugins(outside)
+        if link is None:
+            self.skipTest('no symbolic link or junction can be made here')
+        self.register('yomiyasu@shortarrow-skills', link)
+        done = self.launch('run')
+        self.assertEqual(done.returncode, 2)
+        self.assertFalse((outside / 'scripts' / 'ran').exists())
+
+    def test_a_registry_entry_that_is_not_a_list_of_objects_gets_a_message_not_a_traceback(self):
+        plugins = self.config / 'plugins'
+        for plugins_value in ({'yomiyasu@m': 'text'}, {'yomiyasu@m': {'installPath': 'x'}},
+                              {'yomiyasu@m': ['text']}, {'yomiyasu@m': None}, ['not', 'a', 'dict']):
+            with self.subTest(plugins_value):
+                (plugins / 'installed_plugins.json').write_text(
+                    json.dumps({'version': 2, 'plugins': plugins_value}), encoding='utf-8')
+                done = self.launch('run')
+                self.assertEqual(done.returncode, 2)
+                self.assertNotIn('Traceback', done.stderr.decode('utf-8', 'replace'))
+
     def test_another_plugin_is_not_yomiyasu(self):
         self.register('other@shortarrow-skills', self.install_path)
         done = self.launch('run')

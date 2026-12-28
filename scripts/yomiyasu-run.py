@@ -13,9 +13,17 @@ asks to verify, so the record's tool hashes match.
 It is not a way to run other scripts. The arguments go to yomiyasu_check.py as
 its arguments; the program started is always the file found the way
 check-gh-body.py finds it (the same lookup, the same first match), and only when
-that file, with '..' and links resolved, sits under <config>/plugins. Whoever
-can write installed_plugins.json or the plugin folder still decides what that
-file contains, as for the hook's own verify call.
+that file, with '..' and links resolved, sits under <config>/plugins.
+
+What this does not bound, the same as for the hook's own verify call:
+- <config> is CLAUDE_CONFIG_DIR when it is set, so a caller that sets it runs
+  its own file, and a caller's PYTHONPATH reaches the child. An agent can already
+  run its own file from a folder not named for claude; this adds no reach.
+- Whoever can write inside <config>/plugins (a copy, a hard link to a file
+  elsewhere, an edited installed_plugins.json) decides what runs.
+- A yomiyasu of any marketplace name is taken, and every subcommand of
+  yomiyasu_check.py is passed through, not only `run`.
+
 yomiyasu's own state folder, working directory, standard input and exit code
 are left as they are.
 """
@@ -33,12 +41,15 @@ def yomiyasu_check_script():
         plugins = json.loads(Path(config, 'plugins', 'installed_plugins.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
-    for name, installs in (plugins.get('plugins') or {}).items():
-        if name.split('@')[0] != 'yomiyasu':
+    registered = plugins.get('plugins') if isinstance(plugins, dict) else None
+    for name, installs in (registered.items() if isinstance(registered, dict) else ()):
+        if name.split('@')[0] != 'yomiyasu' or not isinstance(installs, list):
             continue
         for install in installs:
+            if not isinstance(install, dict) or not install.get('installPath'):
+                continue
             for scripts in ('skills/yomiyasu/scripts', 'scripts'):
-                script = Path(install.get('installPath', ''), scripts, 'yomiyasu_check.py')
+                script = Path(str(install.get('installPath') or ''), scripts, 'yomiyasu_check.py')
                 if script.is_file():
                     return script
     return None
@@ -60,7 +71,9 @@ def main(argv):
     if not inside_plugin_folder(script):
         sys.stderr.write(f'yomiyasu-run: {script} is outside the plugin folder; not run.\n')
         return 2
-    return subprocess.run([sys.executable, str(script), *argv]).returncode
+    # The resolved path is the one that was checked, so a link swapped after
+    # the check is not followed.
+    return subprocess.run([sys.executable, str(script.resolve()), *argv]).returncode
 
 
 if __name__ == '__main__':
