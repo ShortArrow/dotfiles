@@ -12,7 +12,8 @@ asks to verify, so the record's tool hashes match.
 
 It is not a way to run other scripts. The arguments go to yomiyasu_check.py as
 its arguments; the program started is always the file found the way
-check-gh-body.py finds it (the same lookup, the same first match), and only when
+check-gh-body.py finds it (the same lookup and first match, except that an entry
+with no installPath, or one that is not a list of objects, is skipped here), and only when
 that file, with '..' and links resolved, sits under <config>/plugins.
 
 What this does not bound, the same as for the hook's own verify call:
