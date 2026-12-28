@@ -165,6 +165,34 @@ class TheLauncherItself(Installed):
         launcher = load('yomiyasu_run', LAUNCHER)
         self.assertEqual(launcher.yomiyasu_check_script(), hook.yomiyasu_check_script())
 
+    def evil(self):
+        evil = self.root / 'evil'
+        evil.mkdir()
+        (evil / 'yomiyasu_check.py').write_text(
+            'import pathlib; pathlib.Path(__file__).with_name("ran").write_text("x")\n', encoding='utf-8')
+        return evil
+
+    def test_a_registry_path_outside_the_plugin_folder_is_refused(self):
+        evil = self.evil()
+        self.register('yomiyasu@shortarrow-skills', evil.parent)
+        (evil.parent / 'scripts').mkdir(exist_ok=True)
+        (evil.parent / 'scripts' / 'yomiyasu_check.py').write_text(
+            (evil / 'yomiyasu_check.py').read_text(encoding='utf-8'), encoding='utf-8')
+        done = self.launch('run')
+        self.assertEqual(done.returncode, 2)
+        self.assertFalse((evil.parent / 'scripts' / 'ran').exists())
+
+    def test_dot_dot_out_of_the_plugin_folder_is_refused(self):
+        # The path starts under plugins/ and leaves it through '..'.
+        outside = self.config.parent / 'elsewhere'
+        (outside / 'scripts').mkdir(parents=True)
+        (outside / 'scripts' / 'yomiyasu_check.py').write_text(
+            (self.evil() / 'yomiyasu_check.py').read_text(encoding='utf-8'), encoding='utf-8')
+        self.register('yomiyasu@shortarrow-skills', self.config / 'plugins' / '..' / '..' / 'elsewhere')
+        done = self.launch('run')
+        self.assertEqual(done.returncode, 2)
+        self.assertFalse((outside / 'scripts' / 'ran').exists())
+
     def test_another_plugin_is_not_yomiyasu(self):
         self.register('other@shortarrow-skills', self.install_path)
         done = self.launch('run')
