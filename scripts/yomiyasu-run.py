@@ -55,11 +55,10 @@ def yomiyasu_check_script():
     return None
 
 
-def inside_plugin_folder(script):
-    """Whether script, once '..' and links are resolved, sits under <config>/plugins."""
+def inside_plugin_folder(resolved):
+    """Whether resolved, a path whose '..' and links are already resolved, sits under <config>/plugins."""
     config = os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude'
-    plugins = Path(config, 'plugins').resolve()
-    return plugins in Path(script).resolve().parents
+    return Path(config, 'plugins').resolve() in resolved.parents
 
 
 def main(argv):
@@ -68,12 +67,12 @@ def main(argv):
         sys.stderr.write('yomiyasu-run: yomiyasu_check.py was not found; '
                          'installed_plugins.json names no installed yomiyasu plugin.\n')
         return 2
-    if not inside_plugin_folder(script):
+    # Resolved once: the path that is checked is the path that is started.
+    real = script.resolve()
+    if not inside_plugin_folder(real):
         sys.stderr.write(f'yomiyasu-run: {script} is outside the plugin folder; not run.\n')
         return 2
-    # The resolved path is the one that was checked, so a link swapped after
-    # the check is not followed.
-    return subprocess.run([sys.executable, str(script.resolve()), *argv]).returncode
+    return subprocess.run([sys.executable, str(real), *argv]).returncode
 
 
 if __name__ == '__main__':

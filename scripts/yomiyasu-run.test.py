@@ -55,6 +55,9 @@ state = os.path.join(os.getcwd(), '.stub-record')
 log = os.environ.get('STUB_ARGV_LOG')
 if log:
     open(log, 'a').write(repr(args) + '\\n')
+started = os.environ.get('STUB_STARTED_AS')
+if started:
+    open(started, 'w').write(sys.argv[0])
 if args[:1] == ['run']:
     open(state, 'w').write(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())
     print('yomiyasu-check: ran')
@@ -221,6 +224,19 @@ class TheLauncherItself(Installed):
         self.assertEqual(done.returncode, 2)
         self.assertFalse((outside / 'scripts' / 'ran').exists())
 
+    def test_the_path_that_is_started_is_the_resolved_path_that_was_checked(self):
+        # A link that stays inside plugins/ is allowed, and the script must be
+        # started through its resolved path, so a link swapped after the check
+        # is not what runs.
+        link = self.link_into_plugins(self.install_path)
+        if link is None:
+            self.skipTest('no symbolic link or junction can be made here')
+        self.register('yomiyasu@shortarrow-skills', link)
+        started = self.root / 'started-as'
+        done = self.launch('run', env=dict(self.env, STUB_STARTED_AS=str(started)))
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(Path(started.read_text()), self.script.resolve())
+
     def test_a_registry_entry_that_is_not_a_list_of_objects_gets_a_message_not_a_traceback(self):
         plugins = self.config / 'plugins'
         for plugins_value in ({'yomiyasu@m': 'text'}, {'yomiyasu@m': {'installPath': 'x'}},
@@ -231,6 +247,11 @@ class TheLauncherItself(Installed):
                 done = self.launch('run')
                 self.assertEqual(done.returncode, 2)
                 self.assertNotIn('Traceback', done.stderr.decode('utf-8', 'replace'))
+        with self.subTest('the whole file is a list'):
+            (plugins / 'installed_plugins.json').write_text(json.dumps(['x']), encoding='utf-8')
+            done = self.launch('run')
+            self.assertEqual(done.returncode, 2)
+            self.assertNotIn('Traceback', done.stderr.decode('utf-8', 'replace'))
 
     def test_another_plugin_is_not_yomiyasu(self):
         self.register('other@shortarrow-skills', self.install_path)
