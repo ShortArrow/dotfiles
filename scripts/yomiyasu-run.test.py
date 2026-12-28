@@ -196,20 +196,32 @@ class TheLauncherItself(Installed):
         self.assertEqual(done.returncode, 2)
         self.assertFalse((outside / 'scripts' / 'ran').exists())
 
-    def link_into_plugins(self, outside):
-        """A link inside plugins/ that points at outside: a symbolic link where the platform allows
-        it, a junction on Windows, or None when neither can be made here."""
-        link = self.config / 'plugins' / 'cache' / 'linked'
+    def make_link(self, link, target):
+        """link -> target: a symbolic link where the platform allows it, a junction on Windows,
+        or None when neither can be made here."""
         try:
-            os.symlink(outside, link, target_is_directory=True)
+            os.symlink(target, link, target_is_directory=True)
             return link
         except (OSError, NotImplementedError):
             pass
         if os.name == 'nt':
-            made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(outside)], capture_output=True)
+            made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(target)], capture_output=True)
             if made.returncode == 0:
                 return link
         return None
+
+    def link_into_plugins(self, outside):
+        """A link inside plugins/ that points at outside, or None."""
+        return self.make_link(self.config / 'plugins' / 'cache' / 'linked', outside)
+
+    def test_a_config_folder_that_is_itself_reached_through_a_link_still_works(self):
+        # Both sides of the containment check are resolved, so a config folder
+        # given through a link is the same folder, not an outside one.
+        link = self.make_link(self.root / 'config-link', self.config)
+        if link is None:
+            self.skipTest('no symbolic link or junction can be made here')
+        done = self.launch('run', stdin=b'x', env=dict(self.env, CLAUDE_CONFIG_DIR=str(link)))
+        self.assertEqual(done.returncode, 0, done.stderr.decode('utf-8', 'replace'))
 
     def test_a_link_inside_the_plugin_folder_that_points_outside_is_refused(self):
         outside = self.root / 'linked-target'

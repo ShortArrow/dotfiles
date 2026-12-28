@@ -16,9 +16,13 @@ check-gh-body.py finds it (the same lookup, the same first match), and only when
 that file, with '..' and links resolved, sits under <config>/plugins.
 
 What this does not bound, the same as for the hook's own verify call:
-- <config> is CLAUDE_CONFIG_DIR when it is set, so a caller that sets it runs
-  its own file, and a caller's PYTHONPATH reaches the child. An agent can already
-  run its own file from a folder not named for claude; this adds no reach.
+- <config> is CLAUDE_CONFIG_DIR when it is set, and ~/.claude otherwise, where
+  the home folder comes from HOME or USERPROFILE. A caller that sets either
+  runs its own file, and a caller's PYTHONPATH and other Python variables reach
+  the child. An agent can already run its own file from a folder not named for
+  claude; this adds no reach.
+- Whoever can write in the folder this file sits in (~/.local/bin) can plant a
+  module that Python loads first.
 - Whoever can write inside <config>/plugins (a copy, a hard link to a file
   elsewhere, an edited installed_plugins.json) decides what runs.
 - A yomiyasu of any marketplace name is taken, and every subcommand of
