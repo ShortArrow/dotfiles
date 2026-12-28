@@ -103,6 +103,41 @@ page "$r" content/notes/a.ja.md "あ、未コミット"
 run "$r"
 check "dirty tree" 1 "not committed"
 
+echo "a machine that prints signature checks in git log still fails a one-sided edit"
+# log.showSignature puts the gpg verdict ahead of every --format line, so the
+# commit time reads as two lines and the comparison errors out instead of
+# failing. A stand-in gpg signs and verifies anything, so the commits here are
+# signed and `git log` prints a verdict as it does on a signing machine.
+r=$(fresh)
+cat >"$r/fakegpg" <<'GPG'
+#!/bin/sh
+case "$*" in
+  *--verify*)
+    echo "[GNUPG:] GOODSIG 0000000000000000 test"
+    echo 'gpg: Good signature from "test"' >&2
+    exit 0 ;;
+  *-bsau*)
+    cat >/dev/null
+    echo "[GNUPG:] SIG_CREATED D 1 8 00 0 0 0000" >&2
+    printf -- '-----BEGIN PGP SIGNATURE-----\n\nZmFrZQ==\n-----END PGP SIGNATURE-----\n'
+    exit 0 ;;
+esac
+exit 1
+GPG
+chmod +x "$r/fakegpg"
+git -C "$r" config gpg.program "$r/fakegpg"
+git -C "$r" config user.signingkey TESTKEY
+git -C "$r" config commit.gpgsign true
+git -C "$r" config log.showSignature true
+printf 'fakegpg\n' >"$r/.git/info/exclude"
+page "$r" content/notes/a.en.md "a"
+page "$r" content/notes/a.ja.md "あ"
+commit "$r" both "2026-01-01T00:00:00Z"
+page "$r" content/notes/a.en.md "a, revised"
+commit "$r" en-edit "2026-01-02T00:00:00Z"
+run "$r"
+check "Japanese behind, signatures printed" 1 "content/notes/a.ja.md is behind content/notes/a.en.md"
+
 echo "pages outside the opted-in sections are not compared"
 r=$(fresh)
 page "$r" content/notes/a.en.md "a"
