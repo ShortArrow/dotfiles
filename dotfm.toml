@@ -204,6 +204,14 @@ dst.windows = "$USERPROFILE/.claude"
 dst.linux   = "$HOME/.claude"
 
 
+[tools.yomiyasu-run]
+description = "yomiyasu-run.py: runs the installed yomiyasu_check.py from a folder not named for claude, so an agent can write the record check-gh-body.py reads"
+[[tools.yomiyasu-run.links]]
+src = { dir = "scripts", include = ["yomiyasu-run.py"] }
+dst.windows = "$USERPROFILE/.local/bin"
+dst.linux   = "$HOME/.local/bin"
+
+
 [tools.claude-command-policy]
 description = "Claude Code command policy guard (check-command-policy.pl); enabled per machine"
 platforms = ["windows"]
