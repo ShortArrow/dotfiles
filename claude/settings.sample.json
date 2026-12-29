@@ -18,7 +18,7 @@
             "type": "command",
             "shell": "bash",
             "command": "\"$(command -v python || command -v python3)\" ~/.claude/pretooluse.py",
-            "timeout": 10,
+            "timeout": 30,
             "statusMessage": "Checking the command"
           }
         ]
@@ -30,7 +30,7 @@
             "type": "command",
             "shell": "bash",
             "command": "\"$(command -v python || command -v python3)\" ~/.claude/pretooluse.py",
-            "timeout": 10,
+            "timeout": 30,
             "statusMessage": "Checking the command"
           }
         ]

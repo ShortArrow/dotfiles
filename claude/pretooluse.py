@@ -43,15 +43,37 @@ def deny(reason):
     return decision('deny', reason)
 
 
+LONE_SURROGATE = re.compile('[\ud800-\udfff]')
+
+
 def command_of(payload):
-    command = (payload.get('tool_input') or {}).get('command')
-    return '' if command is None else (command if isinstance(command, str) else str(command))
+    """The command as `jq -r '.tool_input.command // ""'` prints it inside a shell variable.
+
+    Text stays text; a number is written as jq writes it; a list or an object is the indented
+    JSON jq prints, so its words sit on separate lines; false and null are the empty string
+    (`//`); a NUL is dropped (a shell variable cannot hold one) and a lone surrogate becomes
+    U+FFFD (jq cannot hold one either).
+    """
+    tool_input = payload.get('tool_input')
+    command = tool_input.get('command') if isinstance(tool_input, dict) else None
+    if command is None or command is False:
+        return ''
+    if isinstance(command, (list, dict)):
+        command = json.dumps(command, indent=2, ensure_ascii=False)
+    elif not isinstance(command, str):
+        command = json.dumps(command)
+    return LONE_SURROGATE.sub('\ufffd', command.replace('\x00', ''))
+
+
+def lines_of(text):
+    """The lines grep sees: split at newlines, one trailing CR dropped as Git for Windows' grep does."""
+    return [line[:-1] if line.endswith('\r') else line for line in text.split('\n')]
 
 
 def any_line(pattern, text, flags=0):
     """grep -E semantics: the pattern is tried on each line, never across lines."""
     compiled = re.compile(pattern, flags)
-    return any(compiled.search(line) for line in text.split('\n'))
+    return any(compiled.search(line) for line in lines_of(text))
 
 
 # ---- attribution -------------------------------------------------------------
@@ -72,25 +94,44 @@ def check_attribution(payload):
 
 # ---- machine guards ----------------------------------------------------------
 
-GUI_APPS = '(bitwarden|zebar|glazewm)'
-GUI_LAUNCH = (f'(start-process|invoke-item)[^;|&]*{GUI_APPS}', f'(^|[;&|] *)start +[^;|&]*{GUI_APPS}')
+GUI_APP = re.compile('bitwarden|zebar|glazewm', re.I | re.A)
+GUI_VERB = re.compile('start-process|invoke-item', re.I | re.A)
+GUI_START = re.compile(' *start +', re.I | re.A)
+STATEMENT_BREAK = re.compile('[;|&]')
 VSCODE_LAUNCH = ('(start-process|invoke-item|(^|[;&|] *)start)( +-[a-z]+)* +"?([a-z]:[^;|&"]*[\\\\/])?'
                  'code(-insiders)?(\\.cmd|\\.exe)?"?( |$)')
 SIGNING_KEYS = '(gpg\\.|commit\\.gpgsign|user\\.signingkey)'
 
 
+def launches_gui_app(command):
+    """`(start-process|invoke-item)[^;|&]*APP` or `(^|[;&|] *)start +[^;|&]*APP` on some line.
+
+    Worked out per statement (the text between ; | &) instead of by backtracking, so a long
+    line cannot make it quadratic: the leftmost verb leaves the longest tail to search.
+    """
+    for line in lines_of(command):
+        for index, statement in enumerate(STATEMENT_BREAK.split(line)):
+            verb = GUI_VERB.search(statement)
+            if verb and GUI_APP.search(statement, verb.end()):
+                return True
+            start = GUI_START.match(statement) if index else re.match('start +', statement, re.I | re.A)
+            if start and GUI_APP.search(statement, start.end()):
+                return True
+    return False
+
+
 def check_machine_guards(payload):
     command = command_of(payload)
-    if any(any_line(p, command, re.I) for p in GUI_LAUNCH):
+    if launches_gui_app(command):
         return deny('GUI apps must not be launched from a session: the process inherits the console handles '
                     'and its logs flood the chat. Ask the user to start it (tray, Start menu), or use '
                     'schtasks /run for a detached launch.')
-    if any_line(VSCODE_LAUNCH, command, re.I):
+    if any_line(VSCODE_LAUNCH, command, re.I | re.A):
         return deny('VS Code must not be launched through a launch verb from a session: the process inherits '
                     'the console handles and corrupts the TUI. Use the bare `code <path>` CLI, which detaches, '
                     'or ask the user to open it.')
-    if (any_line('git +config', command, re.I) and any_line('--global', command)
-            and any_line(SIGNING_KEYS, command, re.I) and not any_line('--(get|list)', command)):
+    if (any_line('git +config', command, re.I | re.A) and any_line('--global', command)
+            and any_line(SIGNING_KEYS, command, re.I | re.A) and not any_line('--(get|list)', command)):
         return deny('Global signing config is owned by git/signing-gpg.ps1 (GPG, key declared per repository '
                     '— see the pre-commit hook message). Do not rewrite it. Declare a per-repo key with '
                     'Set-GitSigningKey, or ask the user.')
@@ -160,25 +201,54 @@ def launch(argv, **kwargs):
     return subprocess.run([program, *argv[1:]], **kwargs)
 
 
-CALL_TIMEOUT = 3  # seconds for one git or gpg call; the hook as a whole has ten
+BUDGET = 25  # seconds for everything the process starts; the hook's own limit is 30 (settings.sample.json)
+STARTED = time.monotonic()
+MSYS_DRIVE = re.compile('^/([A-Za-z])(/.*)?$')
 
 
-def run_quiet(argv, cwd=None, stdin=None):
-    """Exit code of argv with output discarded, or 127 when it cannot be started or does not answer."""
+class Skipped(Exception):
+    """A check could not finish in time or could not start what it needs: it gives no verdict."""
+
+
+def windows_path(path):
+    """A Git-for-Windows path (/c/work) as Windows Python needs it (C:/work); other paths as they are."""
+    found = MSYS_DRIVE.match(path) if os.name == 'nt' else None
+    return f'{found.group(1).upper()}:{found.group(2) or "/"}' if found else path
+
+
+def time_left():
+    return max(BUDGET - (time.monotonic() - STARTED), 0.5)
+
+
+def run_quiet(argv, cwd=None, stdin=None, through_bash=False):
+    """Exit code of argv with output discarded; 127 when it cannot be started.
+
+    Skipped when it does not answer in the time that is left. through_bash starts the program the
+    way the old shell scripts did, by bash, which resolves a /c/... path, a relative path, a
+    script and a PATH lookup as the old script's `"$gpg" ...` line did.
+    """
     try:
+        if through_bash:
+            return subprocess.run([shell_path(), '-c', 'exec "$@"', 'bash', *argv], cwd=cwd, input=stdin,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  timeout=time_left()).returncode
         return launch(argv, cwd=cwd, input=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                      timeout=CALL_TIMEOUT).returncode
+                      timeout=time_left()).returncode
+    except subprocess.TimeoutExpired:
+        raise Skipped(f'{argv[0]} did not answer in time')
     except (OSError, subprocess.SubprocessError):
         return 127
 
 
 def git_config(name, cwd):
-    """`git config --get name` as the shell's command substitution gives it: stripped, '' on failure."""
+    """`git config --get name`: its output without the final newline, or None when it exits non-zero."""
     try:
-        done = launch(['git', 'config', '--get', name], cwd=cwd, capture_output=True, timeout=CALL_TIMEOUT)
+        done = launch(['git', 'config', '--get', name], cwd=cwd, capture_output=True, timeout=time_left())
+    except subprocess.TimeoutExpired:
+        raise Skipped('git did not answer in time')
     except (OSError, subprocess.SubprocessError):
-        return ''
-    return done.stdout.decode('utf-8', 'replace').rstrip('\n') if done.returncode == 0 else ''
+        return None
+    return done.stdout.decode('utf-8', 'replace').rstrip('\n') if done.returncode == 0 else None
 
 
 def check_gpg_cache(payload):
@@ -187,22 +257,23 @@ def check_gpg_cache(payload):
         return None
     if any_line(SIGNING_OFF, command):
         return None
-    cwd = payload.get('cwd') or ''
+    cwd = windows_path(str(payload.get('cwd') or ''))
     cwd = cwd if cwd and os.path.isdir(cwd) else None
     if run_quiet(['git', 'rev-parse', '--is-inside-work-tree'], cwd) != 0:
         return None
     if git_config('commit.gpgsign', cwd) != 'true':
         return None
-    if (git_config('gpg.format', cwd) or 'openpgp') != 'openpgp':
+    format_ = git_config('gpg.format', cwd)
+    if (format_ if format_ is not None else 'openpgp') != 'openpgp':  # an empty value is not openpgp
         return None
     key = git_config('user.signingkey', cwd)
     if not key:
         return None
     gpg = git_config('gpg.program', cwd) or 'gpg'
-    if run_quiet([gpg, '--batch', '--with-colons', '-K', key], cwd) != 0:
+    if run_quiet([gpg, '--batch', '--with-colons', '-K', key], cwd, through_bash=True) != 0:
         return None
     if run_quiet([gpg, '--batch', '--pinentry-mode', 'error', '--local-user', key, '--clearsign'],
-                 cwd, stdin=b'test\n') == 0:
+                 cwd, stdin=b'test\n', through_bash=True) == 0:
         return None
     return deny(f'The GPG passphrase for signing key {key} is not cached in gpg-agent, so this signed operation '
                 'would fail: a tool call cannot open pinentry. Ask the user to run ! git unlock in the prompt '
@@ -223,12 +294,12 @@ STRIP_SPACE = re.compile(f'^[{SPACE}]+|[{SPACE}]+$')
 HAS_NON_SPACE = re.compile(f'[^{SPACE}]')
 LEAD_SIGIL = re.compile(f'^[{SPACE}]*[&.!][{SPACE}]+')
 LEAD_TOKEN = re.compile(f'^[{SPACE}]*("[^"]*"|\'[^\']*\'|[^{SPACE}]+)')
-CMD_FLAG = re.compile(f'^[{SPACE}]*/[ck][{SPACE}]+', re.I)
-CLEARSIGN_FLAG = re.compile(f'[{SPACE}]--clear-?sign(?=[{SPACE}]|\\Z)', re.I)
-GPG_NAME = re.compile('gpg2?\\Z')
-GPG_VARIABLE = re.compile('\\$\\{?gpg\\}?\\Z')
-GPG_PROGRAM = re.compile(f'\\$\\(git[{SPACE}]+config\\b.*\\bgpg\\.program\\)\\Z')
-WRAPPER = re.compile('(?:sudo|exec|command|call)\\Z')
+CMD_FLAG = re.compile(f'^[{SPACE}]*/[ck][{SPACE}]+', re.I | re.A)
+CLEARSIGN_FLAG = re.compile(f'[{SPACE}]--clear-?sign(?=[{SPACE}]|$)', re.I | re.A)
+GPG_NAME = re.compile('gpg2?$')
+GPG_VARIABLE = re.compile('\\$\\{?gpg\\}?$')
+GPG_PROGRAM = re.compile(f'\\$\\(git[{SPACE}]+config\\b.*\\bgpg\\.program\\)$')
+WRAPPER = re.compile('(?:sudo|exec|command|call)$')
 
 
 def command_segments(text):
@@ -266,7 +337,7 @@ def leader(segment):
         name = token.lower().replace("'", '').replace('"', '')
         if not name.startswith('$('):
             name = re.sub('^.*[\\\\/]', '', name)
-        name = re.sub('\\.exe\\Z', '', name)
+        name = re.sub('\\.exe$', '', name)
         after = rest[rest.index(token) + len(token):]
         if WRAPPER.match(name):
             segment = after
@@ -310,22 +381,37 @@ def check_gh_body(payload):
 
 # ---- decision model ----------------------------------------------------------
 
+PLAIN_SETTING = re.compile('^\\s*(?:export\\s+)?[A-Za-z_][A-Za-z0-9_]*=(?:"[^"$`\\\\]*"|\'[^\']*\'|[^\\s"\'$`\\\\;&|<>(){}*?#]*)\\s*$')
+
+
 def read_env_file(path):
-    """KEY=VALUE lines of a settings file, `export` and one pair of quotes allowed; {} when unreadable."""
+    """The SYSTEMONE_* settings of a file the old script sourced as shell, as a dict; {} when unreadable.
+
+    A file of plain `KEY=VALUE` lines (`export`, one pair of quotes, comment lines) is read here.
+    Anything else on a line (`;`, `$`, a trailing comment, two settings on a line) was shell the
+    old script ran, so the file is sourced by bash as it was.
+    """
     try:
-        text = Path(path).read_text(encoding='utf-8')
+        text = Path(path).read_text(encoding='utf-8', errors='replace')
     except OSError:
         return {}
-    values = {}
-    for line in text.splitlines():
-        found = re.match('^\\s*(?:export\\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*?)\\s*$', line)
-        if not found or line.lstrip().startswith('#'):
-            continue
-        value = found.group(2)
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in '\'"':
-            value = value[1:-1]
-        values[found.group(1)] = value
-    return values
+    lines = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith('#')]
+    if all(PLAIN_SETTING.match(line) for line in lines):
+        values = {}
+        for line in lines:
+            key, _, value = re.sub('^\\s*(?:export\\s+)?', '', line).rstrip().partition('=')
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in '\'"':
+                value = value[1:-1]
+            values[key] = value
+        return values
+    try:
+        done = subprocess.run([shell_path(), '-c', 'set -a; . "$1" >/dev/null 2>&1; env -0', 'bash',
+                               windows_path(str(path)).replace('\\', '/')],
+                              capture_output=True, timeout=time_left())
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    pairs = (item.decode('utf-8', 'replace').partition('=') for item in done.stdout.split(b'\0'))
+    return {key: value for key, _, value in pairs if key.startswith('SYSTEMONE_')}
 
 
 def check_judge(payload):
@@ -433,8 +519,11 @@ def main(argv):
     names = list(CHECKS)
     if argv[:1] == ['--only']:
         names = [n for n in (argv[1] if len(argv) > 1 else '').split(',') if n in CHECKS]
+    # What jq does with the input: a byte order mark and invalid bytes do not stop it, and it
+    # reads the first document and ignores what follows.
+    text = sys.stdin.buffer.read().decode('utf-8', 'replace').lstrip('\ufeff \t\r\n')
     try:
-        payload = json.loads(sys.stdin.buffer.read().decode('utf-8'))
+        payload, _ = json.JSONDecoder().raw_decode(text)
     except ValueError:
         return 0
     if not isinstance(payload, dict):

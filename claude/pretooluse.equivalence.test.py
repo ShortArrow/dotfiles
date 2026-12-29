@@ -133,6 +133,24 @@ EXTRA = [
     'gh pr create --body-file -',
     'gh issue create --body-file "no-such-file.md"',
     'echo gh pr create',
+    # line ends and quoting that the first corpus lacked
+    'Start-Process code\r\nWrite-Host done',
+    'start zebar\r\n',
+    'git config --global user.signingkey X\r\n',
+    'gpg --clearsign\r\n',
+    '"gpg\n" --clearsign x',
+    '"gpg.exe\n" --clearsign x',
+    'sudo "gpg\n" --clearsign x',
+    'start-process\u0131 zebar',
+    'START-PROCESS zebar',
+    'start-process x; start-process zebar',
+    'start-process x | zebar',
+    'x; start   glazewm',
+    'x;start glazewm',
+    '  start zebar',
+    'echo start zebar',
+    'git commit -m "a\x00b"',
+    'git commit -m x\x00 -m "Claude-Session: x"',
 ]
 
 
@@ -194,6 +212,99 @@ class Equivalence(unittest.TestCase):
                 with self.subTest(check=name, command=command):
                     self.assertIsNone(run_old(name, self.payload(command), self.env))
                     self.assertIsNone(pretooluse.CHECKS[name](self.payload(command)))
+
+    def raw_run(self, name, raw, new):
+        argv = [sys.executable, str(HERE / 'pretooluse.py'), '--only', name] if new else OLD[name]
+        done = subprocess.run(argv, input=raw, capture_output=True, env=self.env)
+        text = done.stdout.decode('utf-8').strip()
+        return json.loads(text) if text else None
+
+    def test_input_that_jq_reads_and_a_strict_parser_does_not(self):
+        command = 'git commit -m "Claude-Session: x"; start zebar; gpg --clearsign'
+        body = json.dumps({'tool_input': {'command': command}}).encode()
+        other = json.dumps({'tool_input': {'command': 'start zebar'}}).encode()
+        shapes = {
+            'byte order mark': b'\xef\xbb\xbf' + body,
+            'raw invalid byte': body.replace(b'start', b'st\xffart start'),
+            'trailing text': body + b'\nnot json',
+            'second document': body + b'\n' + other,
+            'leading newline': b'\n' + body,
+            'array command': json.dumps({'tool_input': {'command': ['start-process', 'zebar']}}).encode(),
+            'object command': json.dumps({'tool_input': {'command': {'a': 'start zebar'}}}).encode(),
+            'number command': json.dumps({'tool_input': {'command': 5}}).encode(),
+            'false command': json.dumps({'tool_input': {'command': False}}).encode(),
+            'lone surrogate': b'{"tool_input":{"command":"start zebar \\ud800"}}',
+            'tool_input a string': json.dumps({'tool_input': 'start zebar'}).encode(),
+            'not json': b'start zebar',
+            'empty': b'',
+        }
+        for name in ('attribution', 'machine-guards', 'gpg-clearsign'):
+            for label, raw in shapes.items():
+                with self.subTest(check=name, input=label):
+                    old = self.raw_run(name, raw, False)
+                    if old is not None:  # whatever an old script refused, the new one refuses in the same words
+                        self.assertEqual(old, self.raw_run(name, raw, True))
+                    # Where the old script gave up on input it could not parse (the perl one on a byte
+                    # order mark, a bad byte or a second document) and so allowed, the new one reads
+                    # what jq reads and may refuse: the stricter side, and no refusal is lost.
+
+    def test_a_long_line_does_not_make_the_guards_slow(self):
+        import time
+        command = 'echo "' + 'start-process x ' * 10000 + '"; gpg --clearsign'
+        started = time.monotonic()
+        verdict = pretooluse.CHECKS['machine-guards'](self.payload(command))
+        pretooluse.CHECKS['gpg-clearsign'](self.payload(command))
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertIsNone(verdict)
+
+    def test_env_file_reads_as_the_shell_reads_it(self):
+        files = ['SYSTEMONE_BASE_URL=http://x:1\nSYSTEMONE_MODEL=m\n',
+                 '# comment\nexport SYSTEMONE_MODEL="m n"\nSYSTEMONE_BASE_URL=\'http://x\'\n',
+                 'SYSTEMONE_MODE=ask # on\nSYSTEMONE_ASK_AT=0.5\n',
+                 'SYSTEMONE_MODE=ask;\nSYSTEMONE_ASK_AT=0.5\n',
+                 'M=ask\nSYSTEMONE_MODE=$M\n',
+                 'SYSTEMONE_MODE=ask SYSTEMONE_ASK_AT=0.5\n']
+        for index, text in enumerate(files):
+            path = Path(self.scratch, f'env{index}')
+            path.write_bytes(text.encode())
+            shell = subprocess.run([BASH, '-c', 'set -a; . "$1" >/dev/null 2>&1; env -0', 'bash',
+                                    str(path).replace('\\', '/')], capture_output=True)
+            pairs = (i.decode().partition('=') for i in shell.stdout.split(b'\0'))
+            want = {k: v for k, _, v in pairs if k.startswith('SYSTEMONE_') and k != 'SYSTEMONE_ENV_FILE'}
+            with self.subTest(file=text):
+                self.assertEqual(want, {k: v for k, v in pretooluse.read_env_file(path).items() if k != "SYSTEMONE_ENV_FILE"})
+
+    def make_signing_repo(self):
+        repo = Path(tempfile.mkdtemp())
+        self.git = lambda *a: subprocess.run(['git', *a], cwd=repo, check=True, capture_output=True)
+        self.git('init', '-q')
+        self.git('config', 'commit.gpgsign', 'true')
+        self.git('config', 'user.signingkey', 'KEY')
+        return repo
+
+    def test_gpg_program_in_the_forms_the_old_script_ran(self):
+        repo = self.make_signing_repo()
+        stub = repo / 'fakegpg'
+        stub.write_text('#!/usr/bin/env bash\ncase "$*" in *--clearsign*) exit 1;; esac\nexit 0\n')
+        stub.chmod(0o755)
+        msys = lambda p: '/' + p.as_posix()[0].lower() + p.as_posix()[2:]
+        forms = [stub.as_posix(), './fakegpg'] + ([msys(stub)] if os.name == 'nt' else [])
+        cwds = [str(repo)] + ([msys(repo)] if os.name == 'nt' else [])
+        for program in forms:
+            for cwd in cwds:
+                self.git('config', 'gpg.program', program)
+                payload = {'tool_input': {'command': 'git commit -m x'}, 'cwd': cwd}
+                with self.subTest(program=program, cwd=cwd):
+                    old = run_old('gpg-cache', payload, self.env)
+                    self.assertIsNotNone(old)
+                    self.assertEqual(old, pretooluse.CHECKS['gpg-cache'](payload))
+
+    def test_empty_gpg_format_is_not_openpgp(self):
+        repo = self.make_signing_repo()
+        self.git('config', 'gpg.format', '')
+        payload = {'tool_input': {'command': 'git commit -m x'}, 'cwd': str(repo)}
+        self.assertIsNone(run_old('gpg-cache', payload, self.env))
+        self.assertIsNone(pretooluse.CHECKS['gpg-cache'](payload))
 
     def test_gh_body_is_the_module_itself(self):
         spec = importlib.util.spec_from_file_location('gh_body', HERE / 'check-gh-body.py')

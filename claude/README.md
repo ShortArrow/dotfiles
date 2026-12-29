@@ -99,6 +99,16 @@ set of further shapes through both and requires the same verdict and the
 same words. Delete the folder and that test once the new code has been in use
 long enough to trust.
 
+The six hooks fail apart; the one fails together. If `python` is missing or
+broken, none of the six checks runs, where before only the Japanese-body check
+needed it. The hook limit is 30 seconds because the checks share it: the
+signing-key check and the body check each start programs (gpg, yomiyasu), and a
+call that does not answer in the time left is skipped, not refused. Where the
+old scripts gave up on input they could not parse (a byte order mark, a bad
+byte, a second JSON document), the new one reads what `jq` reads and may refuse.
+The decision model's log shows a probability as Python writes it (`0.95`, not
+`0.950`).
+
 A hook array the sample declares replaces the live one whole, so a hook
 added to `settings.json` by hand disappears at the next apply. A hook that
 runs a machine's own private tools is added in that machine's private
