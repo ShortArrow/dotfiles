@@ -280,16 +280,17 @@ Describe 'Set-DotfileLinks' {
         Set-Content -LiteralPath (Join-Path $root 'demo/src/b.ps1') -Value 'b'
         Set-Content -LiteralPath (Join-Path $root 'demo/src/c.ps1') -Value 'c'
 
-        # A source that is empty or unread makes Set-DotfileLinks link the whole
-        # dotfiles folder, and a destination inside it then points at its own
-        # parent: the run never ends and takes the memory of the machine. Refuse
-        # that link, so any such break ends as a failed test in seconds.
+        # A source that is empty, unread or spelled as the dotfiles folder makes
+        # Set-DotfileLinks link that folder, and a destination inside it then
+        # points at its own parent: the run never ends and takes the memory of the
+        # machine. Refuse any link whose destination lies under its source, so
+        # such a break ends as a failed test in seconds.
         $realLink = Get-Command New-DotfileSymlink -CommandType Function
         Mock New-DotfileSymlink { & $realLink @PesterBoundParameters }
         Mock New-DotfileSymlink {
-            throw 'refused: the source is the dotfiles folder itself'
+            throw 'refused: the destination lies under the source'
         } -ParameterFilter {
-            [IO.Path]::TrimEndingDirectorySeparator($Source) -eq [IO.Path]::TrimEndingDirectorySeparator($root)
+            [IO.Path]::GetFullPath($Destination).StartsWith(([IO.Path]::GetFullPath("$Source/")).TrimEnd('\') + '\', 'OrdinalIgnoreCase')
         }
 
         function Set-Registry([string]$Text) {
