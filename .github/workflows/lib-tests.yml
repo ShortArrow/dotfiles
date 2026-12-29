@@ -1,0 +1,27 @@
+# The Pester tests under lib/ pin how links are made and how registries and
+# settings are read. No other workflow runs them, so a change that alters that
+# behaviour went in unnoticed unless someone ran them by hand.
+name: lib-tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pester:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Install Pester
+        shell: pwsh
+        run: Install-Module Pester -RequiredVersion 6.0.1 -Scope CurrentUser -Force -SkipPublisherCheck
+      - name: Run the lib tests
+        shell: pwsh
+        run: |
+          Import-Module Pester -RequiredVersion 6.0.1
+          $result = Invoke-Pester -Path lib -PassThru
+          if ($result.FailedCount -gt 0 -or $result.TotalCount -eq 0) { exit 1 }
