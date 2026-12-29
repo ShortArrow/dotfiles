@@ -24,4 +24,6 @@ jobs:
         run: |
           Import-Module Pester -RequiredVersion 6.0.1
           $result = Invoke-Pester -Path lib -PassThru
-          if ($result.FailedCount -gt 0 -or $result.TotalCount -eq 0) { exit 1 }
+          # No test file leaves $result empty and all-skipped leaves nothing passed:
+          # neither may count as a pass.
+          if ($null -eq $result -or $result.Result -ne 'Passed' -or $result.PassedCount -eq 0) { exit 1 }
