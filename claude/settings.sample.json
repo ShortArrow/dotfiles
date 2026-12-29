@@ -17,40 +17,9 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "bash ~/.claude/check-attribution.sh",
-            "statusMessage": "Checking for attribution"
-          },
-          {
-            "type": "command",
-            "command": "bash ~/.claude/check-machine-guards.sh",
-            "shell": "bash",
-            "statusMessage": "Checking machine guards"
-          },
-          {
-            "type": "command",
-            "shell": "bash",
-            "command": "bash ~/.claude/check-gpg-cache.sh",
-            "statusMessage": "Checking the signing key is unlocked"
-          },
-          {
-            "type": "command",
-            "shell": "bash",
-            "command": "perl ~/.claude/check-gpg-clearsign.pl",
-            "statusMessage": "Checking for a gpg --clearsign the user should run as git unlock"
-          },
-          {
-            "type": "command",
-            "shell": "bash",
-            "command": "\"$(command -v python || command -v python3)\" ~/.claude/check-gh-body.py",
+            "command": "\"$(command -v python || command -v python3)\" ~/.claude/pretooluse.py",
             "timeout": 10,
-            "statusMessage": "Checking a Japanese body went through yomiyasu"
-          },
-          {
-            "type": "command",
-            "shell": "bash",
-            "command": "bash ~/.claude/judge-command.sh",
-            "timeout": 3,
-            "statusMessage": "Asking the decision model"
+            "statusMessage": "Checking the command"
           }
         ]
       },
@@ -60,40 +29,9 @@
           {
             "type": "command",
             "shell": "bash",
-            "command": "bash ~/.claude/check-attribution.sh",
-            "statusMessage": "Checking for attribution"
-          },
-          {
-            "type": "command",
-            "command": "bash ~/.claude/check-machine-guards.sh",
-            "shell": "bash",
-            "statusMessage": "Checking machine guards"
-          },
-          {
-            "type": "command",
-            "shell": "bash",
-            "command": "bash ~/.claude/check-gpg-cache.sh",
-            "statusMessage": "Checking the signing key is unlocked"
-          },
-          {
-            "type": "command",
-            "shell": "bash",
-            "command": "perl ~/.claude/check-gpg-clearsign.pl",
-            "statusMessage": "Checking for a gpg --clearsign the user should run as git unlock"
-          },
-          {
-            "type": "command",
-            "shell": "bash",
-            "command": "\"$(command -v python || command -v python3)\" ~/.claude/check-gh-body.py",
+            "command": "\"$(command -v python || command -v python3)\" ~/.claude/pretooluse.py",
             "timeout": 10,
-            "statusMessage": "Checking a Japanese body went through yomiyasu"
-          },
-          {
-            "type": "command",
-            "shell": "bash",
-            "command": "bash ~/.claude/judge-command.sh",
-            "timeout": 3,
-            "statusMessage": "Asking the decision model"
+            "statusMessage": "Checking the command"
           }
         ]
       }

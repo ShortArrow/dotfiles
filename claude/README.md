@@ -76,10 +76,27 @@ on with `CLAUDE_CODE_USE_POWERSHELL_TOOL`. A guard on `Bash` alone leaves
 looks installed and is not.
 
 Neither entry carries an `if`; both call
-[`check-attribution.sh`](check-attribution.sh), which decides the command
+[`pretooluse.py`](pretooluse.py), whose attribution check decides the command
 shape itself. `if` takes a permission rule, and a rule naming a tool that
 does not accept one would fail by never firing — silently, which is the one
 outcome a guard may not have.
+
+`pretooluse.py` is the one `PreToolUse` hook for both shells. Six checks used
+to be six hooks, so every Bash and PowerShell call started six interpreters
+and parsed the same input six times, about a second of start-up time per call in
+sum (the medians of 15 runs each, Windows 11 with Git for Windows, December
+2026: 940 to 1170 ms for the six against 120 to 140 ms for the one). The checks now run in one process, in this order,
+and the first that refuses decides: attribution, machine guards, signing-key
+cache, `gpg --clearsign`, a Japanese body (`check-gh-body.py`, loaded from
+here) and the decision model. The old names — `check-attribution.sh`,
+`check-machine-guards.sh`, `check-gpg-cache.sh`, `check-gpg-clearsign.pl`,
+`judge-command.sh` — remain as one-line calls into it with `--only <check>`,
+so each check's own test suite still runs against the code that ships.
+[`legacy-checks/`](legacy-checks) keeps the five scripts as they were;
+`pretooluse.equivalence.test.py` runs every command of the old suites and a
+set of further shapes through both and requires the same verdict and the
+same words. Delete the folder and that test once the new code has been in use
+long enough to trust.
 
 A hook array the sample declares replaces the live one whole, so a hook
 added to `settings.json` by hand disappears at the next apply. A hook that

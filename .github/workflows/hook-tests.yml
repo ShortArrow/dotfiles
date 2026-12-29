@@ -1,0 +1,31 @@
+# The tests of the Claude Code hooks under claude/ ran only when someone ran
+# them by hand. pretooluse.equivalence.test.py holds the old checks in
+# claude/legacy-checks/ against the new single entry point, so a change to a
+# check that stops refusing a command shows up here.
+name: hook-tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Run every test under claude/
+        run: |
+          failed=0
+          for test in claude/*.test.sh; do
+            echo "== $test"
+            bash "$test" || failed=1
+          done
+          for test in claude/*.test.py; do
+            echo "== $test"
+            python3 "$test" || failed=1
+          done
+          exit "$failed"
