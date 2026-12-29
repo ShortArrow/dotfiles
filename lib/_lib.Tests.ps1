@@ -215,12 +215,16 @@ Describe 'New-DotfileSymlink' {
         # A link made again gets the current time, and NTFS gives a file deleted
         # and recreated at once its old creation time, so the write time is the
         # marker: set far in the past, it survives only if the link is untouched.
+        # Windows PowerShell 5.1 writes that time to the link's target instead,
+        # so there the creation time stays the marker.
+        $marker = if ($PSVersionTable.PSVersion.Major -ge 6) { 'LastWriteTimeUtc' } else { 'CreationTimeUtc' }
         $past = [datetime]::new(2001, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
-        (Get-Item -LiteralPath $destination -Force).LastWriteTimeUtc = $past
+        if ($marker -eq 'LastWriteTimeUtc') { (Get-Item -LiteralPath $destination -Force).LastWriteTimeUtc = $past }
+        $before = (Get-Item -LiteralPath $destination -Force).$marker
 
         New-DotfileSymlink $source $destination | Should -Be 'noop'
 
-        (Get-Item -LiteralPath $destination -Force).LastWriteTimeUtc | Should -Be $past
+        (Get-Item -LiteralPath $destination -Force).$marker | Should -Be $before
     }
 
     It 'repoints a link to another file, and keeps that file' {
