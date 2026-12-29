@@ -6,12 +6,14 @@ the hook input once and runs the checks in order, in this process:
 
     attribution    a commit message or a body that carries an attribution line
     machine-guards GUI launches and global signing-config writes
-    gpg-cache      a signed git operation whose passphrase is not cached
     gpg-clearsign  the agent running gpg --clearsign itself
+    gpg-cache      a signed git operation whose passphrase is not cached
     gh-body        a Japanese pull request body that did not go through yomiyasu
     judge          the decision model's advice (it only ever adds a question)
 
-The first check that refuses decides; later checks do not run. Silence is the
+The three that only read the command text come first; the three that start a
+process follow. The first check that refuses decides; later checks do not run.
+A check that raises is skipped and reported on stderr, and the rest still run. Silence is the
 allow verdict, as before. `--only NAME` runs one check: the old script names
 (check-attribution.sh and the others) are now thin calls to this with that
 flag, so their own test suites still run against this code.
@@ -102,15 +104,21 @@ SIGNING_OFF = '--no-gpg-sign|--no-sign|gpgsign=false'
 
 
 def find_command(name):
-    """The first file called name on PATH, in PATH order, with or without .exe, as a shell finds it."""
+    """The first file called name in an absolute PATH folder, in PATH order, with or without .exe.
+
+    The working folder and relative PATH entries are never searched, so a repository cannot
+    supply its own git or gpg. None when nothing is found.
+    """
     if os.sep in name or '/' in name:
         return name
     for folder in os.environ.get('PATH', '').split(os.pathsep):
+        if not folder or not os.path.isabs(folder):
+            continue
         for candidate in (name, name + '.exe'):
             path = os.path.join(folder, candidate)
-            if folder and os.path.isfile(path):
+            if os.path.isfile(path):
                 return path
-    return name
+    return None
 
 
 def is_script(path):
@@ -128,7 +136,7 @@ def shell_path():
     if os.name != 'nt':
         return 'bash'
     git = find_command('git')
-    for folder in (Path(git).resolve().parent.parent, Path(git).resolve().parent.parent.parent):
+    for folder in ((Path(git).resolve().parent.parent, Path(git).resolve().parent.parent.parent) if git else ()):
         candidate = folder / 'bin' / 'bash.exe'
         if candidate.is_file():
             return str(candidate)
@@ -136,8 +144,13 @@ def shell_path():
 
 
 def launch(argv, **kwargs):
-    """subprocess.run for argv, starting a #! script through bash when it is one."""
+    """subprocess.run for argv, starting a #! script through bash when it is one.
+
+    argv[0] is looked up in the absolute PATH folders only; FileNotFoundError when it is not there.
+    """
     program = find_command(argv[0])
+    if program is None:
+        raise FileNotFoundError(argv[0])
     if not program.lower().endswith('.exe') and is_script(program):
         # One -c string: the C runtime that bash.exe carries reads an `@file` argument as a response
         # file when a Windows process starts it, but not when bash starts the script itself.
@@ -146,19 +159,23 @@ def launch(argv, **kwargs):
     return subprocess.run([program, *argv[1:]], **kwargs)
 
 
+CALL_TIMEOUT = 3  # seconds for one git or gpg call; the hook as a whole has ten
+
+
 def run_quiet(argv, cwd=None, stdin=None):
-    """Exit code of argv with output discarded, or 127 when it cannot be started."""
+    """Exit code of argv with output discarded, or 127 when it cannot be started or does not answer."""
     try:
-        return launch(argv, cwd=cwd, input=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
-    except OSError:
+        return launch(argv, cwd=cwd, input=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      timeout=CALL_TIMEOUT).returncode
+    except (OSError, subprocess.SubprocessError):
         return 127
 
 
 def git_config(name, cwd):
     """`git config --get name` as the shell's command substitution gives it: stripped, '' on failure."""
     try:
-        done = subprocess.run(['git', 'config', '--get', name], cwd=cwd, capture_output=True)
-    except OSError:
+        done = launch(['git', 'config', '--get', name], cwd=cwd, capture_output=True, timeout=CALL_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
         return ''
     return done.stdout.decode('utf-8', 'replace').rstrip('\n') if done.returncode == 0 else ''
 
@@ -171,9 +188,7 @@ def check_gpg_cache(payload):
         return None
     cwd = payload.get('cwd') or ''
     cwd = cwd if cwd and os.path.isdir(cwd) else None
-    inside = subprocess.run(['git', 'rev-parse', '--is-inside-work-tree'], cwd=cwd,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-    if not inside:
+    if run_quiet(['git', 'rev-parse', '--is-inside-work-tree'], cwd) != 0:
         return None
     if git_config('commit.gpgsign', cwd) != 'true':
         return None
@@ -236,24 +251,31 @@ def command_segments(text):
 
 
 def leader(segment):
-    """(name, rest): the command a segment runs, lowercased and bare, and the text from it on."""
-    rest = LEAD_SIGIL.sub('', segment, count=1)
-    found = LEAD_TOKEN.match(rest)
-    if not found:
-        return None, None
-    token = found.group(1)
-    name = token.lower().replace("'", '').replace('"', '')
-    if not name.startswith('$('):
-        name = re.sub('^.*[\\\\/]', '', name)
-    name = re.sub('\\.exe\\Z', '', name)
-    after = rest[rest.index(token) + len(token):]
-    if WRAPPER.match(name):
-        return leader(after)
-    if name == 'cmd':
-        flag = CMD_FLAG.match(after)
-        if flag:
-            return leader(after[flag.end():])
-    return name, rest
+    """(name, rest): the command a segment runs, lowercased and bare, and the text from it on.
+
+    A wrapper (sudo, exec, command, call, cmd /c) is looked through; a loop, not a recursion,
+    so a line of ten thousand `sudo` cannot end the check in an error.
+    """
+    while True:
+        rest = LEAD_SIGIL.sub('', segment, count=1)
+        found = LEAD_TOKEN.match(rest)
+        if not found:
+            return None, None
+        token = found.group(1)
+        name = token.lower().replace("'", '').replace('"', '')
+        if not name.startswith('$('):
+            name = re.sub('^.*[\\\\/]', '', name)
+        name = re.sub('\\.exe\\Z', '', name)
+        after = rest[rest.index(token) + len(token):]
+        if WRAPPER.match(name):
+            segment = after
+            continue
+        if name == 'cmd':
+            flag = CMD_FLAG.match(after)
+            if flag:
+                segment = after[flag.end():]
+                continue
+        return name, rest
 
 
 def is_gpg(name):
@@ -350,8 +372,9 @@ def check_judge(payload):
         endpoint = (base[:-1] if base.endswith('/') else base) + '/v1/systemone'
         try:
             done = launch(['curl', '-sf', '--max-time', '1.5', '-H', 'content-type: application/json',
-                           '--data-binary', '@' + request_path.replace('\\', '/'), endpoint], capture_output=True)
-        except OSError:
+                           '--data-binary', '@' + request_path.replace('\\', '/'), endpoint],
+                          capture_output=True, timeout=3)
+        except (OSError, subprocess.SubprocessError):
             return None
         if done.returncode != 0:
             return None
@@ -393,11 +416,13 @@ def check_judge(payload):
     return decision('ask', 'Decision model judged this command ' + ' and '.join(reasons) + '. Confirm it is intended.')
 
 
+# The checks that only read the command text come first; those that start a process
+# (git, gpg, yomiyasu, curl) follow, so a slow or failing one cannot hold up a refusal.
 CHECKS = {
     'attribution': check_attribution,
     'machine-guards': check_machine_guards,
-    'gpg-cache': check_gpg_cache,
     'gpg-clearsign': check_gpg_clearsign,
+    'gpg-cache': check_gpg_cache,
     'gh-body': check_gh_body,
     'judge': check_judge,
 }
@@ -414,7 +439,11 @@ def main(argv):
     if not isinstance(payload, dict):
         return 0
     for name in names:
-        out = CHECKS[name](payload)
+        try:
+            out = CHECKS[name](payload)
+        except Exception as error:  # one check failing must not skip the ones after it
+            sys.stderr.write(f'pretooluse: the {name} check failed and was skipped: {error!r}\n')
+            continue
         if out:
             sys.stdout.buffer.write((json.dumps(out, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))
             break

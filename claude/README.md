@@ -86,9 +86,10 @@ to be six hooks, so every Bash and PowerShell call started six interpreters
 and parsed the same input six times, about a second of start-up time per call in
 sum (the medians of 15 runs each, Windows 11 with Git for Windows, December
 2026: 940 to 1170 ms for the six against 120 to 140 ms for the one). The checks now run in one process, in this order,
-and the first that refuses decides: attribution, machine guards, signing-key
-cache, `gpg --clearsign`, a Japanese body (`check-gh-body.py`, loaded from
-here) and the decision model. The old names — `check-attribution.sh`,
+and the first that refuses decides: attribution, machine guards,
+`gpg --clearsign`, signing-key cache, a Japanese body (`check-gh-body.py`,
+loaded from here) and the decision model. A check that raises is skipped and
+reported on stderr; the rest still run. The old names — `check-attribution.sh`,
 `check-machine-guards.sh`, `check-gpg-cache.sh`, `check-gpg-clearsign.pl`,
 `judge-command.sh` — remain as one-line calls into it with `--only <check>`,
 so each check's own test suite still runs against the code that ships.
