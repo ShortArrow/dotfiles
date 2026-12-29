@@ -99,11 +99,41 @@ set of further shapes through both and requires the same verdict and the
 same words. Delete the folder and that test once the new code has been in use
 long enough to trust.
 
-The six hooks fail apart; the one fails together. If `python` is missing or
-broken, none of the six checks runs, where before only the Japanese-body check
-needed it. The hook limit is 30 seconds because the checks share it: the
+Going forward and going back. The installed hook files are links into the
+dotfiles checkout, and `settings.json` changes in its own step, so the checkout,
+the links and the settings are never switched at one instant. Every mix keeps a
+guard standing, and `pretooluse.transition.test.py` runs them:
+
+- Checkout first, before `dotfm apply`: the five old names resolve their link to
+  the checkout and run the entry there (or, in a checkout without it, the old body
+  in `legacy-checks/`); old settings still work, one process each.
+- `dotfm apply` links `pretooluse.py` into `~/.claude`; then `setup.ps1` writes
+  the one-entry settings. If the settings are written first, or the file is
+  absent after a revert, the one-entry command runs the old six names in turn, as
+  the old settings did, so the guard still holds and only the speed is lost.
+- Going back: revert the merge in the checkout (the links then dangle and the
+  one-entry command falls back to the old names), then `setup.ps1` writes the
+  old settings from the old sample.
+
+The one-entry command runs the entry. When the entry file is absent, or python
+is missing, or the entry exits non-zero (a syntax error, a broken python shim),
+it runs the old five or six names in turn, text-only checks first, as the old
+settings did, and each of those falls back to its body in `legacy-checks/` the same
+way. The command refuses (exit 2, with the way out in its message) only when even
+those cannot run: a name that is not found, exits 2 or is not executable. The entry
+also refuses, with the way out in the reason, when one of its checks raises. A git
+or gpg call that does not answer within eight seconds gives no verdict for that
+check; under a load that starves the machine for that long the signing-key check can
+pass where it would have refused, as the old script's timeout did. The installed
+old names must be links into the checkout, as `dotfm` makes them: a copy of a shim
+has nothing beside it and refuses. A session that is refused for every command has
+the user's `!` prefix: those commands do not go through the hooks.
+
+The six hooks failed apart; the one hook is a single place to fail, which is why a
+failing entry falls back to the old checks (above) instead of letting commands
+pass. The hook limit is 30 seconds because the checks share it: the
 signing-key check and the body check each start programs (gpg, yomiyasu), and a
-call that does not answer in the time left is skipped, not refused. Where the
+call that does not answer in the time left gives no verdict. Where the
 old scripts gave up on input they could not parse (a byte order mark, a bad
 byte, a second JSON document), the new one reads what `jq` reads and may refuse.
 The decision model's log shows a probability as Python writes it (`0.95`, not

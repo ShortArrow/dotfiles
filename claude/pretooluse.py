@@ -13,7 +13,8 @@ the hook input once and runs the checks in order, in this process:
 
 The three that only read the command text come first; the three that start a
 process follow. The first check that refuses decides; later checks do not run.
-A check that raises is skipped and reported on stderr, and the rest still run. Silence is the
+A check that does not answer in time gives no verdict and the rest run; a check that raises
+refuses the command, with the way out in the reason. Silence is the
 allow verdict, as before. `--only NAME` runs one check: the old script names
 (check-attribution.sh and the others) are now thin calls to this with that
 flag, so their own test suites still run against this code.
@@ -561,9 +562,13 @@ def main(argv):
     for name in names:
         try:
             out = CHECKS[name](payload)
-        except Exception as error:  # one check failing must not skip the ones after it
-            sys.stderr.write(f'pretooluse: the {name} check failed and was skipped: {error!r}\n')
+        except Skipped as why:  # a step that did not answer in time: no verdict from this check, the rest run
+            sys.stderr.write(f'pretooluse: the {name} check gave no verdict: {why}\n')
             continue
+        except Exception as error:  # a check that is broken refuses: a guard must not fail open
+            out = deny(f'pretooluse.py: the {name} check failed ({error!r}), so this command is refused instead of '
+                       f'passing unchecked. Way out: the user types `! dotfm add claude --apply` after restoring '
+                       f'claude/pretooluse.py, or restores ~/.claude/settings.json from the backup setup.ps1 made.')
         if out:
             sys.stdout.buffer.write((json.dumps(out, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))
             break
