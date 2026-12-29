@@ -7,6 +7,16 @@ BeforeAll {
         [IO.File]::WriteAllText($path, $Text, [Text.UTF8Encoding]::new([bool]$Bom))
         $path
     }
+
+    # A link that points at a folder holding itself would send the clean-up of
+    # the test folder round and round, taking the memory of the machine. The
+    # tests that make links call this after each test: it removes every
+    # directory link as the link, not as what it points at.
+    function Remove-TestDriveDirectoryLinks {
+        Get-ChildItem -LiteralPath $TestDrive -Force -Recurse -Depth 8 -ErrorAction SilentlyContinue |
+            Where-Object { $_.LinkType -and $_.PSIsContainer } |
+            ForEach-Object { [IO.Directory]::Delete($_.FullName, $false) }
+    }
 }
 
 Describe 'Read-DotfileRegistry' {
@@ -183,6 +193,10 @@ Describe 'New-DotfileSymlink' {
         Set-Content -LiteralPath $source -Value 'source'
     }
 
+    AfterEach {
+        Remove-TestDriveDirectoryLinks
+    }
+
     It 'stops and names a source that does not exist' {
         $destination = Join-Path $root 'link.txt'
 
@@ -296,6 +310,10 @@ Describe 'Set-DotfileLinks' {
         function Set-Registry([string]$Text) {
             [IO.File]::WriteAllText((Join-Path $root 'dotfm.toml'), $Text, [Text.UTF8Encoding]::new($false))
         }
+    }
+
+    AfterEach {
+        Remove-TestDriveDirectoryLinks
     }
 
     It 'stops and names a tool the registry does not declare' {
