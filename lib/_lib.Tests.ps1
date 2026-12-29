@@ -302,11 +302,32 @@ Describe 'Set-DotfileLinks' {
 
     It 'links each included name of a directory source, and no other' {
         Set-Registry "[[tools.demo.links]]`nsrc = { dir = `"demo/src`", include = [`"a.ps1`", `"b.ps1`"] }`ndst.windows = `"$out`"`n"
+        # A registry read as a path source with no path would link the folder
+        # holding the destination to itself, and the run would never end: stop
+        # here, before any link is made, if the reading is not a directory source.
+        $read = (Read-DotfileRegistry (Join-Path $root 'dotfm.toml'))['demo'].links[0]
+        $read.src_kind | Should -Be 'expand'
+        $read.src_dir | Should -Be 'demo/src'
 
         Set-DotfileLinks demo $root
 
         (Get-ChildItem -LiteralPath $out).Name | Should -Be 'a.ps1', 'b.ps1'
         Get-Content -LiteralPath "$out/b.ps1" | Should -Be 'b'
+    }
+
+    It 'expands a variable in the destination before it links' {
+        $saved = [Environment]::GetEnvironmentVariable('APPDATA')
+        $env:APPDATA = Join-Path $root 'roaming'
+        try {
+            Set-Registry "[[tools.demo.links]]`nsrc = `"demo/rc`"`ndst.windows = `"`$APPDATA/rc`"`n"
+
+            Set-DotfileLinks demo $root
+
+            Get-Content -LiteralPath (Join-Path $root 'roaming/rc') | Should -Be 'rc'
+            Test-Path -LiteralPath (Join-Path $root 'roaming/rc') | Should -BeTrue
+        } finally {
+            [Environment]::SetEnvironmentVariable('APPDATA', $saved)
+        }
     }
 
     It 'passes over a link that has no Windows destination' {
