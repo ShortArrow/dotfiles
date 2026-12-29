@@ -275,6 +275,18 @@ reason names the rule that fired and the fix in one line.
 `python claude/check-gh-body.test.py` needs nothing installed: it replaces
 verify with a stub.
 
+The record verify reads is written by `yomiyasu_check.py run`, and that script
+sits under `~/.claude/plugins`. attack-guard's `claude-path` rule refuses an
+agent that runs a script from a folder whose name contains `claude`, so an
+agent could never produce the record. [`scripts/yomiyasu-run.py`](../scripts/yomiyasu-run.py)
+is the command it can type instead, where dotfm links it (`~/.local/bin`):
+`python "$HOME/.local/bin/yomiyasu-run.py" run ...` takes the arguments of
+`yomiyasu_check.py` and starts the one file `installed_plugins.json` names for
+yomiyasu, the same file this hook asks to verify. It starts nothing else, and
+neither rule is loosened: `claude-path` still refuses every other path with
+`claude` in it, and this hook still refuses a body with no record.
+`python3 scripts/yomiyasu-run.test.py` covers it with a stub yomiyasu.
+
 ## Replies the user reads
 
 [`check-reply.py`](check-reply.py) is a `Stop` hook. It sends a reply back
