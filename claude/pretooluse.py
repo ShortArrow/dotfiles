@@ -100,6 +100,7 @@ GUI_START = re.compile(' *start +', re.I | re.A)
 STATEMENT_BREAK = re.compile('[;|&]')
 VSCODE_LAUNCH = ('(start-process|invoke-item|(^|[;&|] *)start)( +-[a-z]+)* +"?([a-z]:[^;|&"]*[\\\\/])?'
                  'code(-insiders)?(\\.cmd|\\.exe)?"?( |$)')
+VSCODE_SCAN_LIMIT = 20000  # characters; the pattern backtracks, so a longer text is read to here only
 SIGNING_KEYS = '(gpg\\.|commit\\.gpgsign|user\\.signingkey)'
 
 
@@ -126,7 +127,7 @@ def check_machine_guards(payload):
         return deny('GUI apps must not be launched from a session: the process inherits the console handles '
                     'and its logs flood the chat. Ask the user to start it (tray, Start menu), or use '
                     'schtasks /run for a detached launch.')
-    if any_line(VSCODE_LAUNCH, command, re.I | re.A):
+    if any_line(VSCODE_LAUNCH, command[:VSCODE_SCAN_LIMIT], re.I | re.A):
         return deny('VS Code must not be launched through a launch verb from a session: the process inherits '
                     'the console handles and corrupts the TUI. Use the bare `code <path>` CLI, which detaches, '
                     'or ask the user to open it.')
@@ -232,7 +233,11 @@ def run_quiet(argv, cwd=None, stdin=None, through_bash=False):
             program = find_command(argv[0])  # a bare name is looked up in absolute PATH folders only
             if program is None:
                 return 127
-            return subprocess.run([shell_path(), '-c', 'exec "$@"', 'bash', program, *argv[1:]], cwd=cwd, input=stdin,
+            # The arguments travel in the environment: bash.exe parses its own command line and would
+            # expand a `*`, drop a quote or read an `@file` in a key.
+            env = dict(os.environ, **{f'PT_ARG{i}': a for i, a in enumerate([program, *argv[1:]])})
+            line = 'exec ' + ' '.join(f'"$PT_ARG{i}"' for i in range(len(argv)))
+            return subprocess.run([shell_path(), '-c', line], env=env, cwd=cwd, input=stdin,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   timeout=time_left()).returncode
         return launch(argv, cwd=cwd, input=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -289,12 +294,11 @@ def check_gpg_cache(payload):
 
 # Perl's \s on a decoded string: ASCII white space plus the Unicode spaces.
 SPACE = '\\t\\n\\x0b\\x0c\\r \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000'
+SPACE_CHARS = '\t\n\x0b\x0c\r \x85\xa0\u1680' + ''.join(chr(c) for c in range(0x2000, 0x200b)) + '\u2028\u2029\u202f\u205f\u3000'
 CLEARSIGN_REASON = ('署名のパスフレーズは ! git unlock でユーザーに入れてもらう。エージェントは打たない。'
                     ' (The signing passphrase is entered by the user with `! git unlock`; the agent does not '
                     'run gpg --clearsign itself.)')
 SEGMENT_BREAKS = ';&|(){}\n'
-STRIP_SPACE = re.compile(f'^[{SPACE}]+|[{SPACE}]+$')
-HAS_NON_SPACE = re.compile(f'[^{SPACE}]')
 LEAD_SIGIL = re.compile(f'^[{SPACE}]*[&.!][{SPACE}]+')
 LEAD_TOKEN = re.compile(f'^[{SPACE}]*("[^"]*"|\'[^\']*\'|[^{SPACE}]+)')
 CMD_FLAG = re.compile(f'^[{SPACE}]*/[ck][{SPACE}]+', re.I | re.A)
@@ -322,7 +326,7 @@ def command_segments(text):
         else:
             current += char
     out.append(current)
-    return [s for s in (STRIP_SPACE.sub('', part) for part in out) if HAS_NON_SPACE.search(s)]
+    return [s for s in (part.strip(SPACE_CHARS) for part in out) if s]
 
 
 def leader(segment):
@@ -475,7 +479,7 @@ def check_judge(payload):
         except OSError:
             pass
     try:
-        answers = json.loads(done.stdout.decode('utf-8'))['answers']
+        answers = json.loads(done.stdout.decode('utf-8', 'replace'))['answers']
         irreversible, outward = answers['irreversible']['noul'], answers['outward']['noul']
     except (ValueError, KeyError, TypeError):
         return None
@@ -493,7 +497,12 @@ def check_judge(payload):
     if env.get('SYSTEMONE_MODE', 'log') != 'ask' or not ask_at:
         return None
     try:
-        cutoff = float(json.loads(ask_at))
+        try:
+            cutoff = float(json.loads(ask_at))
+        except ValueError:
+            cutoff = float(ask_at)  # jq reads .5 and +0.5, which are not strict JSON
+        if cutoff != cutoff:
+            return None
     except (ValueError, TypeError):
         return None
     reasons = []

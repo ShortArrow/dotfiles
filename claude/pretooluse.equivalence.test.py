@@ -257,6 +257,34 @@ class Equivalence(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 2.0)
         self.assertIsNone(verdict)
 
+    def test_long_runs_of_spaces_stay_fast(self):
+        import time
+        for command in ('echo' + ' ' * 160000 + 'x; gpg --clearsign', 'gpg' + ' ' * 160000 + '--clearsign'):
+            started = time.monotonic()
+            verdict = pretooluse.CHECKS['gpg-clearsign'](self.payload(command))
+            self.assertLess(time.monotonic() - started, 3.0)
+            self.assertIsNotNone(verdict)
+
+    def test_signing_key_reaches_gpg_as_written(self):
+        repo = self.make_signing_repo()
+        (repo / 'a@example.com').write_text('')
+        stub = repo / 'fakegpg'
+        # Knows only the exact key given in KEYFILE: -K succeeds for it, the trial signature fails.
+        stub.write_text('#!/usr/bin/env bash\nwant=$(cat "$(dirname "$0")/keyfile")\nall="$*"\n'
+                        'while [ $# -gt 0 ]; do case "$1" in -K|--local-user) k=$2; shift;; esac; shift; done\n'
+                        '[ "$k" = "$want" ] || exit 2\n'
+                        'case "$all" in *--clearsign*) exit 1;; esac\nexit 0\n')
+        stub.chmod(0o755)
+        self.git('config', 'gpg.program', stub.as_posix())
+        for key in ("O'Brien", '*@example.com', 'a@example.com', '[f]oo', '{a,b}', '~', '@keyfile'):
+            (repo / 'keyfile').write_text(key)
+            self.git('config', 'user.signingkey', key)
+            payload = {'tool_input': {'command': 'git commit -m x'}, 'cwd': str(repo)}
+            with self.subTest(key=key):
+                old = run_old('gpg-cache', payload, self.env)
+                self.assertIsNotNone(old)
+                self.assertEqual(old, pretooluse.CHECKS['gpg-cache'](payload))
+
     def test_env_file_reads_as_the_shell_reads_it(self):
         files = ['SYSTEMONE_BASE_URL=http://x:1\nSYSTEMONE_MODEL=m\n',
                  '# comment\nexport SYSTEMONE_MODEL="m n"\nSYSTEMONE_BASE_URL=\'http://x\'\n',
