@@ -193,6 +193,8 @@ class Equivalence(unittest.TestCase):
         for command, before in zip(self.commands, olds):
             after = pretooluse.CHECKS[name](self.payload(command))
             with self.subTest(check=name, command=command):
+                if '\r' in command and before is None and after is not None and os.name != 'nt':
+                    continue  # Git for Windows' grep drops a line's CR and GNU grep keeps it: the new check does the former
                 self.assertEqual(before, after)
             refused += before is not None
         return refused
@@ -256,6 +258,11 @@ class Equivalence(unittest.TestCase):
         pretooluse.CHECKS['gpg-clearsign'](self.payload(command))
         self.assertLess(time.monotonic() - started, 2.0)
         self.assertIsNone(verdict)
+
+    def test_a_launch_past_the_scan_limit_is_still_refused(self):
+        command = 'echo ' + 'x' * 25000 + '; start code'
+        self.assertIsNotNone(run_old('machine-guards', self.payload(command), self.env))
+        self.assertIsNotNone(pretooluse.CHECKS['machine-guards'](self.payload(command)))
 
     def test_long_runs_of_spaces_stay_fast(self):
         import time

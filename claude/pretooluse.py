@@ -104,6 +104,16 @@ VSCODE_SCAN_LIMIT = 20000  # characters; the pattern backtracks, so a longer tex
 SIGNING_KEYS = '(gpg\\.|commit\\.gpgsign|user\\.signingkey)'
 
 
+def mentions_vscode_launch(command):
+    """For a command past the scan limit: a launch verb and `code` both somewhere in it.
+
+    Coarse on purpose and closed, not open: a very long command that has both is refused, so
+    the part the pattern did not read cannot carry a launch past the guard.
+    """
+    lowered = command.lower()
+    return 'code' in lowered and any(verb in lowered for verb in ('start-process', 'invoke-item', 'start '))
+
+
 def launches_gui_app(command):
     """`(start-process|invoke-item)[^;|&]*APP` or `(^|[;&|] *)start +[^;|&]*APP` on some line.
 
@@ -127,7 +137,8 @@ def check_machine_guards(payload):
         return deny('GUI apps must not be launched from a session: the process inherits the console handles '
                     'and its logs flood the chat. Ask the user to start it (tray, Start menu), or use '
                     'schtasks /run for a detached launch.')
-    if any_line(VSCODE_LAUNCH, command[:VSCODE_SCAN_LIMIT], re.I | re.A):
+    if (any_line(VSCODE_LAUNCH, command[:VSCODE_SCAN_LIMIT], re.I | re.A)
+            or (len(command) > VSCODE_SCAN_LIMIT and mentions_vscode_launch(command))):
         return deny('VS Code must not be launched through a launch verb from a session: the process inherits '
                     'the console handles and corrupts the TUI. Use the bare `code <path>` CLI, which detaches, '
                     'or ask the user to open it.')
