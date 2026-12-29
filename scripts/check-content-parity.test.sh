@@ -112,6 +112,9 @@ run "$r"
 check "English behind" 1 "content/notes/a.en.md is behind content/notes/a.ja.md"
 
 echo "a declared one-sided edit passes"
+# The exception is matched on the commit hash, which log prints through the same
+# path as the time; set the signature printing here so a missing flag fails.
+git -C "$r" config log.showSignature true
 page "$r" scripts/parity-exceptions.txt "content/notes/a.ja.md $(git -C "$r" rev-parse HEAD)"
 commit "$r" declare "2026-01-03T00:00:00Z"
 run "$r"
