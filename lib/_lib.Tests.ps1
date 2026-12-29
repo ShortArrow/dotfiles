@@ -212,11 +212,15 @@ Describe 'New-DotfileSymlink' {
     It 'leaves a link that already points at the source' {
         $destination = Join-Path $root 'link.txt'
         New-DotfileSymlink $source $destination | Out-Null
-        $before = (Get-Item -LiteralPath $destination -Force).CreationTimeUtc
+        # A link made again gets the current time, and NTFS gives a file deleted
+        # and recreated at once its old creation time, so the write time is the
+        # marker: set far in the past, it survives only if the link is untouched.
+        $past = [datetime]::new(2001, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)
+        (Get-Item -LiteralPath $destination -Force).LastWriteTimeUtc = $past
 
         New-DotfileSymlink $source $destination | Should -Be 'noop'
 
-        (Get-Item -LiteralPath $destination -Force).CreationTimeUtc | Should -Be $before
+        (Get-Item -LiteralPath $destination -Force).LastWriteTimeUtc | Should -Be $past
     }
 
     It 'repoints a link to another file, and keeps that file' {
