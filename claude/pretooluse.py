@@ -133,14 +133,15 @@ def is_script(path):
 
 def shell_path():
     """The bash that git ships with, where there is one (plain `bash` on Windows may be WSL's)."""
-    if os.name != 'nt':
-        return 'bash'
-    git = find_command('git')
+    git = find_command('git') if os.name == 'nt' else None
     for folder in ((Path(git).resolve().parent.parent, Path(git).resolve().parent.parent.parent) if git else ()):
         candidate = folder / 'bin' / 'bash.exe'
         if candidate.is_file():
             return str(candidate)
-    return 'bash'
+    found = find_command('bash')
+    if found is None:
+        raise FileNotFoundError('bash')
+    return found
 
 
 def launch(argv, **kwargs):
