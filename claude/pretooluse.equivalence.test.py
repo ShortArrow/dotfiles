@@ -264,6 +264,22 @@ class Equivalence(unittest.TestCase):
         self.assertIsNotNone(run_old('machine-guards', self.payload(command), self.env))
         self.assertIsNotNone(pretooluse.CHECKS['machine-guards'](self.payload(command)))
 
+    def test_a_hung_git_is_given_up_on_after_one_step_not_the_whole_budget(self):
+        import time
+        stubs = Path(tempfile.mkdtemp())
+        git = stubs / 'git'
+        git.write_text('#!/usr/bin/env bash\ncase "$1" in rev-parse) exit 0;; esac\nsleep 60 &\nwait\n')
+        git.chmod(0o755)
+        saved = os.environ['PATH']
+        os.environ['PATH'] = str(stubs) + os.pathsep + saved
+        try:
+            started = time.monotonic()
+            with self.assertRaises(pretooluse.Skipped):
+                pretooluse.check_gpg_cache(self.payload('git commit -m x'))
+            self.assertLess(time.monotonic() - started, 20)
+        finally:
+            os.environ['PATH'] = saved
+
     def test_long_runs_of_spaces_stay_fast(self):
         import time
         for command in ('echo' + ' ' * 160000 + 'x; gpg --clearsign', 'gpg' + ' ' * 160000 + '--clearsign'):

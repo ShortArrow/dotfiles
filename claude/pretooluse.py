@@ -215,6 +215,7 @@ def launch(argv, **kwargs):
 
 BUDGET = 25  # seconds for everything the process starts; the hook's own limit is 30 (settings.sample.json)
 STARTED = time.monotonic()
+STEP_LIMIT = 8  # seconds for one git or gpg call, so one hung step leaves time for the checks after it
 MSYS_DRIVE = re.compile('^/([A-Za-z])(/.*)?$')
 
 
@@ -229,7 +230,8 @@ def windows_path(path):
 
 
 def time_left():
-    return max(BUDGET - (time.monotonic() - STARTED), 0.5)
+    """Seconds one call may take: what is left of the budget, and never more than STEP_LIMIT."""
+    return min(max(BUDGET - (time.monotonic() - STARTED), 0.5), STEP_LIMIT)
 
 
 def run_quiet(argv, cwd=None, stdin=None, through_bash=False):
@@ -261,13 +263,18 @@ def run_quiet(argv, cwd=None, stdin=None, through_bash=False):
 
 def git_config(name, cwd):
     """`git config --get name`: its output without the final newline, or None when it exits non-zero."""
+    import tempfile
     try:
-        done = launch(['git', 'config', '--get', name], cwd=cwd, capture_output=True, timeout=time_left())
+        with tempfile.TemporaryFile() as out:  # a file, not a pipe: a grandchild holding a pipe outlives a kill
+            done = launch(['git', 'config', '--get', name], cwd=cwd, stdout=out, stderr=subprocess.DEVNULL,
+                          timeout=time_left())
+            out.seek(0)
+            text = out.read().decode('utf-8', 'replace')
     except subprocess.TimeoutExpired:
         raise Skipped('git did not answer in time')
     except (OSError, subprocess.SubprocessError):
         return None
-    return done.stdout.decode('utf-8', 'replace').rstrip('\n') if done.returncode == 0 else None
+    return text.rstrip('\n') if done.returncode == 0 else None
 
 
 def check_gpg_cache(payload):
