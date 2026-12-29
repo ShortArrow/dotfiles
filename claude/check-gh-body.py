@@ -37,7 +37,8 @@ VERIFY_TIMEOUT = 8
 USE_FILE = '日本語の本文が --body-file を通っていない。直し方：本文をファイルに書き、yomiyasu で推敲して verify を通し、--body-file でそのファイルを渡す。'
 UNREADABLE = '--body-file の {path} を読めない。直し方：作業ディレクトリからの相対パスか、Windows の絶対パス（C:/…）で渡す。'
 UNVERIFIED = ('日本語の本文 {path} に yomiyasu の verify を通った記録がない。'
-              '直し方：yomiyasu で推敲し、yomiyasu_check.py run のあと verify --final {path} が 0 を返してから出す。')
+              '直し方：yomiyasu で推敲し、run を python "$HOME/.local/bin/yomiyasu-run.py" run <yomiyasu_check.py run と同じ引数> の形で実行する'
+              '（~/.claude の中のスクリプトは、直接は動かせない）。そのあと verify --final {path} が 0 を返してから出す。')
 
 
 def is_japanese(text):
