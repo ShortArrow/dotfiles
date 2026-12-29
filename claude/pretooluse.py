@@ -229,7 +229,10 @@ def run_quiet(argv, cwd=None, stdin=None, through_bash=False):
     """
     try:
         if through_bash:
-            return subprocess.run([shell_path(), '-c', 'exec "$@"', 'bash', *argv], cwd=cwd, input=stdin,
+            program = find_command(argv[0])  # a bare name is looked up in absolute PATH folders only
+            if program is None:
+                return 127
+            return subprocess.run([shell_path(), '-c', 'exec "$@"', 'bash', program, *argv[1:]], cwd=cwd, input=stdin,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                   timeout=time_left()).returncode
         return launch(argv, cwd=cwd, input=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
