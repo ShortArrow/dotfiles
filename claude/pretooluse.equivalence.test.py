@@ -32,6 +32,7 @@ spec = importlib.util.spec_from_file_location('pretooluse', HERE / 'pretooluse.p
 pretooluse = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pretooluse)
 
+SHIPPED_BUDGET = pretooluse.BUDGET
 LEGACY = HERE / 'legacy-checks'
 BASH = pretooluse.shell_path()  # the bash git ships with: plain `bash` on Windows may be WSL's
 OLD = {
@@ -176,13 +177,23 @@ class Equivalence(unittest.TestCase):
         for name in [n for n in os.environ if n.startswith('SYSTEMONE_')]:
             del os.environ[name]  # the old scripts and the shell comparisons would inherit them
         cls.scratch = tempfile.mkdtemp()  # a folder that is no repository
-        cls.env = dict(os.environ, SYSTEMONE_ENV_FILE=str(Path(cls.scratch, 'absent.env')))
-        os.environ['SYSTEMONE_ENV_FILE'] = cls.env['SYSTEMONE_ENV_FILE']
+        # the user's own git settings (gpg.format, a signing key) must not reach the cases
+        empty_config = str(Path(cls.scratch, 'gitconfig'))
+        Path(empty_config).write_text('')
+        cls.env = dict(os.environ, SYSTEMONE_ENV_FILE=str(Path(cls.scratch, 'absent.env')),
+                       GIT_CONFIG_GLOBAL=empty_config, GIT_CONFIG_NOSYSTEM='1')
+        for name in ('SYSTEMONE_ENV_FILE', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM'):
+            os.environ[name] = cls.env[name]
         cls.commands = corpus()
 
     def setUp(self):
-        # The hook's budget runs from the start of its own process; each case here is its own call.
+        # The budget belongs to one hook process; a test method makes many calls, so it gets
+        # an unlimited one. The shipped value is checked in test_the_budget_fits_inside_the_hook_limit.
+        pretooluse.BUDGET = 10 ** 6
         pretooluse.STARTED = __import__('time').monotonic()
+
+    def tearDown(self):
+        pretooluse.BUDGET = SHIPPED_BUDGET
 
     def payload(self, command):
         return {'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': self.scratch}
@@ -402,10 +413,65 @@ class Equivalence(unittest.TestCase):
                 old = run_old('gpg-cache', payload, self.env)
                 self.assertIsNotNone(old)
                 self.assertEqual(old, pretooluse.CHECKS['gpg-cache'](payload))
-        for command in ('git status', 'git log', 'git push', 'git diff', 'git fetch'):
+        for command in ('git status', 'git log', 'git push', 'git diff', 'git fetch', 'git pull',
+                        'git checkout x', 'git stash', 'git add x', 'git branch x'):
             payload = {'tool_input': {'command': command}, 'cwd': str(repo)}
             with self.subTest(command=command):
                 self.assertIsNone(pretooluse.CHECKS['gpg-cache'](payload))
+
+    def run_main_with(self, checks):
+        """Runs main() with the given checks in place of the real ones; returns the stdout text."""
+        import io
+        real_checks, real_stdin, real_stdout = pretooluse.CHECKS, sys.stdin, sys.stdout
+        out = io.BytesIO()
+
+        class Out:
+            buffer = out
+            def write(self, text): pass
+            def flush(self): pass
+        sys.stdin = type('In', (), {'buffer': io.BytesIO(b'{"tool_input":{"command":"x"}}')})()
+        sys.stdout = Out()
+        pretooluse.CHECKS = checks
+        try:
+            pretooluse.main([])
+        finally:
+            pretooluse.CHECKS, sys.stdin, sys.stdout = real_checks, real_stdin, real_stdout
+        return out.getvalue().decode('utf-8')
+
+    def recorder(self, calls, name, result=None):
+        def check(payload):
+            calls.append(name)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        return check
+
+    def test_the_entry_runs_all_six_checks_in_the_old_order(self):
+        names = list(pretooluse.CHECKS)
+        self.assertEqual(names, ['attribution', 'machine-guards', 'gpg-clearsign', 'gpg-cache', 'gh-body', 'judge'])
+        calls = []
+        self.run_main_with({n: self.recorder(calls, n) for n in names})
+        self.assertEqual(calls, names)
+
+    def test_a_check_with_no_verdict_does_not_stop_the_ones_after_it(self):
+        calls = []
+        checks = {n: self.recorder(calls, n, pretooluse.Skipped('slow') if n == 'gpg-cache' else None)
+                  for n in pretooluse.CHECKS}
+        self.run_main_with(checks)
+        self.assertEqual(calls, list(pretooluse.CHECKS))
+
+    def test_the_first_refusal_ends_the_run(self):
+        calls = []
+        refusal = {'hookSpecificOutput': {'permissionDecision': 'deny'}}
+        checks = {n: self.recorder(calls, n, refusal if n == 'gpg-cache' else None) for n in pretooluse.CHECKS}
+        out = self.run_main_with(checks)
+        self.assertEqual(calls, ['attribution', 'machine-guards', 'gpg-clearsign', 'gpg-cache'])
+        self.assertEqual(len(out.strip().splitlines()), 1)
+
+    def test_the_budget_fits_inside_the_hook_limit(self):
+        settings = json.loads((HERE / 'settings.sample.json').read_text(encoding='utf-8'))
+        limit = min(h['timeout'] for g in settings['hooks']['PreToolUse'] for h in g['hooks'])
+        self.assertLess(SHIPPED_BUDGET, limit)
 
     def test_the_entry_gives_the_first_refusal_in_the_old_order(self):
         order = ('attribution', 'machine-guards', 'gpg-clearsign')

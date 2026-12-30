@@ -88,8 +88,8 @@ sum (the medians of 15 runs each, Windows 11 with Git for Windows, December
 2026: 940 to 1170 ms for the six against 120 to 140 ms for the one). The checks now run in one process, in this order,
 and the first that refuses decides: attribution, machine guards,
 `gpg --clearsign`, signing-key cache, a Japanese body (`check-gh-body.py`,
-loaded from here) and the decision model. A check that raises is skipped and
-reported on stderr; the rest still run. The old names — `check-attribution.sh`,
+loaded from here) and the decision model. A check that raises refuses the command, with the way out in the
+reason; a step that does not answer in time gives no verdict and the rest still run. The old names — `check-attribution.sh`,
 `check-machine-guards.sh`, `check-gpg-cache.sh`, `check-gpg-clearsign.pl`,
 `judge-command.sh` — remain as one-line calls into it with `--only <check>`,
 so each check's own test suite still runs against the code that ships.
@@ -120,7 +120,9 @@ is missing, or the entry exits non-zero (a syntax error, a broken python shim),
 it runs the old five or six names in turn, text-only checks first, as the old
 settings did, and each of those falls back to its body in `legacy-checks/` the same
 way. The command refuses (exit 2, with the way out in its message) only when even
-those cannot run: a name that is not found, exits 2 or is not executable. The entry
+those cannot run: a mandatory check that exits with any non-zero status, even after
+printing something, or the old checks' own reader `jq` being absent (without it they
+would read an empty command and pass). An entry file of zero bytes counts as absent. The entry
 also refuses, with the way out in the reason, when one of its checks raises. A git
 or gpg call that does not answer within eight seconds gives no verdict for that
 check; under a load that starves the machine for that long the signing-key check can

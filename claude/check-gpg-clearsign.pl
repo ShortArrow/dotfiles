@@ -18,7 +18,7 @@ my ($handle, $saved) = tempfile(UNLINK => 1);
 binmode $handle;
 print {$handle} $input;
 close $handle;
-if (-f $entry) {
+if (-s $entry) {
   # Not exec: a python that starts and fails leaves a non-zero status, and then the old body answers.
   for my $python ('python', 'python3') {
     my $out = `$python "$entry" --only gpg-clearsign < "$saved" 2>/dev/null`;

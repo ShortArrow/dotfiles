@@ -130,6 +130,32 @@ class Transition(unittest.TestCase):
         self.assert_guard_holds(self.settings_commands())  # the one-entry command
         self.assert_guard_holds(OLD_SETTINGS[:1])  # an old name: python exits 1, the old body answers
 
+    def test_an_empty_entry_file_does_not_let_everything_pass(self):
+        tree = self.new_tree()
+        (tree / 'pretooluse.py').write_text('')
+        self.install(tree, entry_link=True)
+        self.assert_guard_holds(self.settings_commands())
+
+    def test_a_mandatory_check_that_prints_and_then_fails_refuses(self):
+        tree = self.new_tree()
+        (tree / 'pretooluse.py').write_text('def broken(:\n')  # so the old names run
+        (tree / 'check-attribution.sh').write_text('#!/usr/bin/env bash\necho "warning: x"\nexit 1\n')
+        self.install(tree, entry_link=True)
+        for text in ('ls -la', 'git commit -m "Claude-Session: x"'):
+            with self.subTest(command=text):
+                done = self.run_command(self.settings_commands()[0], {'tool_input': {'command': text}})
+                self.assertEqual(done.returncode, 2, done.stdout)
+
+    def test_the_old_names_are_not_trusted_when_jq_is_missing(self):
+        tree = self.new_tree()
+        (tree / 'pretooluse.py').write_text('def broken(:\n')  # so the old names run
+        self.install(tree, entry_link=True)
+        path = os.pathsep.join(d for d in os.environ['PATH'].split(os.pathsep)
+                               if not any(Path(d, n).exists() for n in ('jq', 'jq.exe')))
+        done = self.run_command(self.settings_commands()[0], REFUSED, path=path)
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn(b'jq', done.stderr)
+
     def test_copies_of_the_shims_without_the_entry_refuse_and_do_not_pass(self):
         for name in OLD_NAMES + ['check-gh-body.py']:
             shutil.copy(HERE / name, self.home / '.claude' / name)

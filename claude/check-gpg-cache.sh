@@ -13,7 +13,7 @@ self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE
 dir=$(dirname "$self")
 py=$(command -v python || command -v python3)
 input=$(cat)
-if [ -n "$py" ] && [ -f "$dir/pretooluse.py" ]; then
+if [ -n "$py" ] && [ -s "$dir/pretooluse.py" ]; then
   # Not exec: a python that starts and fails (a broken shim, an entry with a syntax error) leaves
   # its exit code non-zero, and then the old body below answers instead of nobody.
   if out=$(printf '%s' "$input" | "$py" "$dir/pretooluse.py" --only gpg-cache); then
