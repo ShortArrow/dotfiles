@@ -258,6 +258,8 @@ def cygpath(path):
             out.seek(0)
             answer = out.read().decode('utf-8', 'replace').rstrip('\r\n') if done.returncode == 0 else ''
         return answer or None
+    except subprocess.TimeoutExpired:
+        raise Skipped('cygpath did not answer in time')  # the folder is unknown, so a check that needs it cannot pass
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 

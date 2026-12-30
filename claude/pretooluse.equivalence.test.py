@@ -494,7 +494,8 @@ class Equivalence(unittest.TestCase):
         subprocess.run = hanging
         try:
             started = time.monotonic()
-            self.assertEqual(pretooluse.windows_path('/tmp/x'), '/tmp/x')
+            with self.assertRaises(pretooluse.Skipped):  # no verdict, which a mandatory check turns into a refusal
+                pretooluse.windows_path('/tmp/x')
             self.assertLess(time.monotonic() - started, 4)
         finally:
             subprocess.run = real_run

@@ -98,6 +98,19 @@ class Deadlines(unittest.TestCase):
                 self.assertIn('"permissionDecision":"deny"', out)
                 self.assertIn(name, out)
 
+    def test_a_signed_commit_from_a_folder_whose_conversion_hangs_is_refused_not_passed(self):
+        real_cygpath, real_os_name = pretooluse.cygpath, pretooluse.os.name
+        def hung(path):
+            raise pretooluse.Skipped('cygpath did not answer in time')
+        pretooluse.cygpath, pretooluse.os.name = hung, 'nt'
+        try:
+            text = json.dumps({'tool_input': {'command': 'git commit -m x'}, 'cwd': '/tmp/x'}).encode()
+            out = self.run_main({n: (pretooluse.check_gpg_cache if n == 'gpg-cache' else self.quiet(n)) for n in pretooluse.CHECKS}, text)
+        finally:
+            pretooluse.cygpath, pretooluse.os.name = real_cygpath, real_os_name
+        self.assertIn('"permissionDecision":"deny"', out)
+        self.assertIn('gpg-cache', out)
+
     def test_an_optional_check_that_cannot_finish_gives_no_verdict(self):
         def hung(payload):
             raise pretooluse.Skipped('slow')
