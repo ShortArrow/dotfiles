@@ -111,6 +111,12 @@ class Deadlines(unittest.TestCase):
         self.assertIn('"permissionDecision":"deny"', out)
         self.assertIn('gpg-cache', out)
 
+    def test_the_machine_guards_fold_the_long_s_and_the_kelvin_sign_as_gnu_grep_does(self):
+        for command in ('\u017ftart-process zebar', 'Invo\u212ae-Item glazewm', 'start-process code-in\u017fiders',
+                        'git config --global commit.gpg\u017fign true', 'git config --global user.\u017figning\u212aey ABC'):
+            with self.subTest(command=command):
+                self.assertIsNotNone(pretooluse.check_machine_guards({'tool_input': {'command': command}}))
+
     def test_an_optional_check_that_cannot_finish_gives_no_verdict(self):
         def hung(payload):
             raise pretooluse.Skipped('slow')

@@ -228,6 +228,8 @@ class Equivalence(unittest.TestCase):
             with self.subTest(check=name, command=command):
                 if '\r' in command and before is None and after is not None and os.name != 'nt':
                     continue  # Git for Windows' grep drops a line's CR and GNU grep keeps it: the new check does the former
+                if before is None and after is not None and ('\u017f' in command or '\u212a' in command):
+                    continue  # GNU grep folds them in a UTF-8 locale and Git for Windows' grep does not: the new check folds
                 self.assertEqual(before, after)
             refused += before is not None
         return refused

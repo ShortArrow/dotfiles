@@ -133,7 +133,8 @@ def launches_gui_app(command):
 
 
 def check_machine_guards(payload):
-    command = command_of(payload)
+    # GNU grep -i in a UTF-8 locale folds the long s and the Kelvin sign to s and k; the old script ran under it.
+    command = command_of(payload).replace('\u017f', 's').replace('\u212a', 'k')
     if launches_gui_app(command):
         return deny('GUI apps must not be launched from a session: the process inherits the console handles '
                     'and its logs flood the chat. Ask the user to start it (tray, Start menu), or use '
