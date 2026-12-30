@@ -173,10 +173,16 @@ def run_old(name, payload, env):
 class Equivalence(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        for name in [n for n in os.environ if n.startswith('SYSTEMONE_')]:
+            del os.environ[name]  # the old scripts and the shell comparisons would inherit them
         cls.scratch = tempfile.mkdtemp()  # a folder that is no repository
         cls.env = dict(os.environ, SYSTEMONE_ENV_FILE=str(Path(cls.scratch, 'absent.env')))
         os.environ['SYSTEMONE_ENV_FILE'] = cls.env['SYSTEMONE_ENV_FILE']
         cls.commands = corpus()
+
+    def setUp(self):
+        # The hook's budget runs from the start of its own process; each case here is its own call.
+        pretooluse.STARTED = __import__('time').monotonic()
 
     def payload(self, command):
         return {'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': self.scratch}
@@ -365,6 +371,41 @@ class Equivalence(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(module.verdict(self.payload(command)),
                                  pretooluse.CHECKS['gh-body'](self.payload(command)))
+
+    def entry_output(self, command):
+        done = subprocess.run([sys.executable, str(HERE / 'pretooluse.py')],
+                              input=json.dumps(self.payload(command)).encode('utf-8'),
+                              capture_output=True, env=self.env)
+        return done.stdout.decode('utf-8')
+
+    def test_a_command_two_checks_refuse_gets_one_line_from_the_first_of_them(self):
+        # attribution, then machine guards, then gpg --clearsign: the order the old settings listed them
+        cases = (('git commit -m "Claude-Session: x"; start zebar', 'Attribution trailer'),
+                 ('start zebar; gpg --clearsign', 'GUI apps'),
+                 ('git commit -m "Claude-Session: x"; gpg --clearsign', 'Attribution trailer'),
+                 ('git config --global user.signingkey X; gpg --clearsign', 'Global signing config'))
+        for command, first in cases:
+            with self.subTest(command=command):
+                out = self.entry_output(command)
+                self.assertEqual(len(out.strip().splitlines()), 1, out)  # it stops at the first refusal
+                self.assertIn(first, json.loads(out)['hookSpecificOutput']['permissionDecisionReason'])
+
+    def test_every_signed_operation_is_looked_at_by_the_signing_key_check(self):
+        repo = self.make_signing_repo()
+        stub = repo / 'fakegpg'
+        stub.write_text('#!/usr/bin/env bash\ncase "$*" in *--clearsign*) exit 1;; esac\nexit 0\n')
+        stub.chmod(0o755)
+        self.git('config', 'gpg.program', stub.as_posix())
+        for operation in ('commit', 'merge', 'tag', 'rebase', 'cherry-pick', 'revert', 'am'):
+            payload = {'tool_input': {'command': f'git {operation} x'}, 'cwd': str(repo)}
+            with self.subTest(operation=operation):
+                old = run_old('gpg-cache', payload, self.env)
+                self.assertIsNotNone(old)
+                self.assertEqual(old, pretooluse.CHECKS['gpg-cache'](payload))
+        for command in ('git status', 'git log', 'git push', 'git diff', 'git fetch'):
+            payload = {'tool_input': {'command': command}, 'cwd': str(repo)}
+            with self.subTest(command=command):
+                self.assertIsNone(pretooluse.CHECKS['gpg-cache'](payload))
 
     def test_the_entry_gives_the_first_refusal_in_the_old_order(self):
         order = ('attribution', 'machine-guards', 'gpg-clearsign')
