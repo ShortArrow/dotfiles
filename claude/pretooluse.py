@@ -225,9 +225,31 @@ class Skipped(Exception):
 
 
 def windows_path(path):
-    """A Git-for-Windows path (/c/work) as Windows Python needs it (C:/work); other paths as they are."""
-    found = MSYS_DRIVE.match(path) if os.name == 'nt' else None
-    return f'{found.group(1).upper()}:{found.group(2) or "/"}' if found else path
+    """A Git-for-Windows path (/c/work, /tmp/x) as Windows Python needs it (C:/work); other paths as they are."""
+    path = path.rstrip('\n')  # the old scripts read it with $(...), which drops trailing newlines
+    if os.name != 'nt':
+        return path
+    if path.startswith('/') and not path.startswith('//'):  # Git Bash's own view of it: /tmp is not <this drive>:\\tmp
+        converted = cygpath(path)
+        if converted:
+            return converted
+    found = MSYS_DRIVE.match(path)
+    if found:
+        return f'{found.group(1).upper()}:{found.group(2) or "/"}'
+    return path
+
+
+def cygpath(path):
+    """What git's own cygpath says Windows calls a POSIX-style path (/tmp/x, /proc/cygdrive/c/x); None if it cannot."""
+    try:
+        shell = Path(shell_path()).resolve()
+        tool = next((c for c in (shell.parent.parent / 'usr' / 'bin' / 'cygpath.exe', shell.parent / 'cygpath.exe') if c.is_file()), None)
+        if tool is None:
+            return None
+        done = subprocess.run([str(tool), '-w', path], capture_output=True, text=True, timeout=time_left())
+        return done.stdout.strip() or None if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def time_left():
@@ -558,13 +580,14 @@ def main(argv):
         names = [n for n in (argv[1] if len(argv) > 1 else '').split(',') if n in CHECKS]
         if not names:
             return 1
-    # What jq does with the input: a byte order mark and invalid bytes do not stop it, and it
-    # reads the first document and ignores what follows.
+    # What jq does with the input: a byte order mark and invalid bytes do not stop it.
     text = sys.stdin.buffer.read().decode('utf-8', 'replace').lstrip('\ufeff \t\r\n')
     try:
-        payload, _ = json.JSONDecoder().raw_decode(text)
+        payload, end = json.JSONDecoder().raw_decode(text)
     except ValueError:
         return 1
+    if text[end:].strip(' \t\r\n'):
+        return 1  # jq reads every document in the input; the old bodies decide
     if not isinstance(payload, dict):
         return 1
     verdict = None

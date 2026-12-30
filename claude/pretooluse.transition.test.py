@@ -169,7 +169,7 @@ class Transition(unittest.TestCase):
     def test_every_shim_falls_back_when_the_entry_finishes_badly(self):
         triggers = (('check-attribution.sh', REFUSED), ('check-machine-guards.sh', {'tool_input': {'command': 'start zebar'}}),
                     ('check-gpg-clearsign.pl', {'tool_input': {'command': 'gpg --clearsign'}}))
-        entries = {'the marker and then a failure': 'import sys\nprint("pretooluse-ran")\nsys.exit(1)\n',
+        entries = {'the marker and then a failure': 'import sys\nsys.stdout.buffer.write(b"pretooluse-ran\\n")\nsys.exit(1)\n',
                    'no marker': 'print("hello")\n', 'a longer first line': 'print("pretooluse-ranX")\n'}
         home = self.home / '.claude'
         for label, source in entries.items():
@@ -213,6 +213,48 @@ class Transition(unittest.TestCase):
         env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
         done = subprocess.run([BASH, '-c', self.settings_commands()[0]], input=raw, capture_output=True, env=env, timeout=60)
         self.assertIn(b'deny', done.stdout)
+
+    def test_a_shim_gives_what_its_old_body_gave_and_its_exit_status_when_the_entry_cannot(self):
+        entries = {'the marker and then a failure': 'import sys\nsys.stdout.buffer.write(b"pretooluse-ran\\n")\nsys.exit(1)\n',
+                   'no marker': 'print("hello")\n'}
+        home = self.home / '.claude'
+        for label, source in entries.items():
+            shutil.rmtree(self.base / 'new-tree', True)
+            for old in home.iterdir():
+                old.unlink()
+            tree = self.new_tree()
+            (tree / 'pretooluse.py').write_text(source, encoding='utf-8')
+            for name in self.BASH_SHIMS:
+                (tree / 'legacy-checks' / name).write_text('#!/usr/bin/env bash\ncat >/dev/null\necho OLD-BODY-SAID-THIS\nexit 5\n')
+            (tree / 'legacy-checks' / 'check-gpg-clearsign.pl').write_text(
+                'print "OLD-BODY-SAID-THIS\\n"; exit 5;\n')
+            self.install(tree, entry_link=True)
+            for name in self.BASH_SHIMS + ('check-gpg-clearsign.pl',):
+                runner = 'perl' if name.endswith('.pl') else 'bash'
+                with self.subTest(entry=label, shim=name):
+                    done = self.run_command(f'{runner} "{home.as_posix()}/{name}"', FINE)
+                    self.assertIn(b'OLD-BODY-SAID-THIS', done.stdout)
+                    self.assertEqual(done.returncode, 5)
+
+    def test_the_fallback_prints_what_an_optional_check_said(self):
+        tree = self.new_tree()
+        (tree / 'pretooluse.py').write_text('def broken(:\n')
+        (tree / 'legacy-checks' / 'judge-command.sh').write_text('#!/usr/bin/env bash\ncat >/dev/null\necho JUDGE-VERDICT\n')
+        self.install(tree, entry_link=True)
+        done = self.run_command(self.settings_commands()[0], FINE)
+        self.assertIn(b'JUDGE-VERDICT', done.stdout)
+
+    def test_a_check_that_hangs_in_the_fallback_ends_in_a_refusal(self):
+        if subprocess.run([BASH, '-c', 'command -v timeout'], capture_output=True).returncode != 0:
+            self.skipTest('no timeout command here')
+        tree = self.new_tree()
+        (tree / 'pretooluse.py').write_text('def broken(:\n')
+        (tree / 'legacy-checks' / 'check-attribution.sh').write_text('#!/usr/bin/env bash\nsleep 60\n')
+        self.install(tree, entry_link=True)
+        started = __import__('time').monotonic()
+        done = self.run_command(self.settings_commands()[0], FINE)
+        self.assertEqual(done.returncode, 2)
+        self.assertLess(__import__('time').monotonic() - started, 25)
 
     def test_the_two_hook_commands_are_the_same(self):
         self.assertEqual(len(set(self.settings_commands())), 1)

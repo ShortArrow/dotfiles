@@ -271,7 +271,10 @@ class Equivalence(unittest.TestCase):
             for label, raw in shapes.items():
                 with self.subTest(check=name, input=label):
                     old = self.raw_run(name, raw, False)
-                    if old is not None:  # whatever an old script refused, the new one refuses in the same words
+                    if label in ('trailing text', 'second document'):
+                        # jq reads on past the first document; the entry gives no answer, so the old body decides.
+                        self.assertIsNone(self.raw_run(name, raw, True))
+                    elif old is not None:  # whatever an old script refused, the new one refuses in the same words
                         self.assertEqual(old, self.raw_run(name, raw, True))
                     # Where the old script gave up on input it could not parse (the perl one on a byte
                     # order mark, a bad byte or a second document) and so allowed, the new one reads
@@ -439,11 +442,37 @@ class Equivalence(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout), (1, b''))
 
     def test_the_marker_is_printed_once_the_checks_have_finished(self):
+        seen = []
+
+        def watching(payload):
+            seen.append(sys.stdout.buffer.getvalue())  # what the entry has printed so far
+        self.run_main_with({n: watching for n in pretooluse.CHECKS})
+        self.assertEqual(seen, [b''] * 6)
         out = self.run_main_with({n: (lambda payload: None) for n in pretooluse.CHECKS})
         self.assertEqual(out, '')  # run_main_with strips the marker; what is left is the verdict
         done = subprocess.run([sys.executable, str(HERE / 'pretooluse.py')],
                               input=b'{"tool_input":{"command":"ls"}}', capture_output=True, env=self.env)
         self.assertEqual(done.stdout.decode().strip(), pretooluse.RAN)
+
+    def test_text_after_the_first_document_is_left_to_the_old_checks(self):
+        raw = b'{}\n{"tool_input":{"command":"start zebar"}}'
+        done = subprocess.run([sys.executable, str(HERE / 'pretooluse.py')], input=raw, capture_output=True, env=self.env)
+        self.assertEqual((done.returncode, done.stdout), (1, b''))
+        done = subprocess.run([sys.executable, str(HERE / 'pretooluse.py')], input=b'{"tool_input":{"command":"ls"}}\n\n ',
+                              capture_output=True, env=self.env)
+        self.assertEqual(done.returncode, 0)
+
+    def test_a_working_directory_is_read_as_the_old_scripts_read_it(self):
+        if os.name != 'nt':
+            self.assertEqual(pretooluse.windows_path('/work/x\n'), '/work/x')
+            return
+        self.assertEqual(pretooluse.windows_path('C:\\work\n'), 'C:\\work')
+        self.assertEqual(os.path.normcase(pretooluse.windows_path('/c/work')).replace('\\', '/'), 'c:/work')
+        shell = pretooluse.shell_path()
+        said = subprocess.run([shell, '-c', 'cd /tmp && pwd -W'], capture_output=True, text=True).stdout.strip()
+        # Git for Windows' own /tmp, even when <this drive>:\\tmp also exists
+        self.assertEqual(os.path.normcase(os.path.normpath(pretooluse.windows_path('/tmp'))),
+                         os.path.normcase(os.path.normpath(said)))
 
     def run_main_with(self, checks):
         """Runs main() with the given checks in place of the real ones; returns the stdout text."""
