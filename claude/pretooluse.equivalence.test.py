@@ -471,8 +471,7 @@ class Equivalence(unittest.TestCase):
         shell = pretooluse.shell_path()
         said = subprocess.run([shell, '-c', 'cd /tmp && pwd -W'], capture_output=True, text=True).stdout.strip()
         # Git for Windows' own /tmp, even when <this drive>:\\tmp also exists
-        self.assertEqual(os.path.normcase(os.path.normpath(pretooluse.windows_path('/tmp'))),
-                         os.path.normcase(os.path.normpath(said)))
+        self.assertTrue(os.path.samefile(pretooluse.windows_path('/tmp'), said))  # one may be spelt with an 8.3 alias
 
     def test_cygpath_gets_names_with_quotes_braces_and_non_ascii_as_they_are(self):
         if os.name != 'nt':
