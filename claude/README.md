@@ -81,68 +81,25 @@ shape itself. `if` takes a permission rule, and a rule naming a tool that
 does not accept one would fail by never firing — silently, which is the one
 outcome a guard may not have.
 
-`pretooluse.py` is the one `PreToolUse` hook for both shells. Six checks used
-to be six hooks, so every Bash and PowerShell call started six interpreters
-and parsed the same input six times, about a second of start-up time per call in
-sum (the medians of 15 runs each, Windows 11 with Git for Windows, December
-2026: 940 to 1170 ms for the six against 120 to 140 ms for the one). The checks now run in one process, in this order,
-and the first that refuses decides: attribution, machine guards,
-`gpg --clearsign`, signing-key cache, a Japanese body (`check-gh-body.py`,
-loaded from here) and the decision model. A check that raises refuses the command, with the way out in the
-reason; a step that does not answer in time gives no verdict and the rest still run. The old names — `check-attribution.sh`,
-`check-machine-guards.sh`, `check-gpg-cache.sh`, `check-gpg-clearsign.pl`,
-`judge-command.sh` — remain as one-line calls into it with `--only <check>`,
-so each check's own test suite still runs against the code that ships.
-[`legacy-checks/`](legacy-checks) keeps the five scripts as they were;
-`pretooluse.equivalence.test.py` runs every command of the old suites and a
-set of further shapes through both and requires the same verdict and the
-same words. Delete the folder and that test once the new code has been in use
-long enough to trust.
+`pretooluse.py` is the one `PreToolUse` hook for both shells, replacing six hook processes with one process: attribution, machine guards, `gpg --clearsign`, signing-key cache, Japanese body, and the decision model; the first refusal wins. The five old shell/Perl checks remain as one-line `--only <check>` shims; `check-gh-body.py` is loaded as a module by the entry. An absent or empty entry, missing Python, missing marker, or other non-zero entry exit runs the old checks; a GNU-timeout exit 124/137 instead refuses with exit 2, runs no old checks, and logs nothing. When the old checks run, the fallback writes `~/.claude/pretooluse-fallback.log`; after they finish without an earlier refusal, it prints the once-per-session message only when jq finds a non-empty `session_id`, using a told-file containing one session ID so alternating sessions are told again.
 
-Going forward and going back. The installed hook files are links into the
-dotfiles checkout, and `settings.json` changes in its own step, so the checkout,
-the links and the settings are never switched at one instant. Every mix keeps a
-guard standing, and `pretooluse.transition.test.py` runs them:
+The legacy-checks folder keeps the old scripts, and `pretooluse.equivalence.test.py` sends every command of the old suites to both old and new code and requires the same verdict and words. Delete both once the new code has been in use long enough to trust.
 
-- Checkout first, before `dotfm apply`: the five old names resolve their link to
-  the checkout and run the entry there (or, in a checkout without it, the old body
-  in `legacy-checks/`); old settings still work, one process each.
-- `dotfm apply` links `pretooluse.py` into `~/.claude`; then `setup.ps1` writes
-  the one-entry settings. If the settings are written first, or the file is
-  absent after a revert, the one-entry command runs the old six names in turn, as
-  the old settings did, so the guard still holds and only the speed is lost.
-- Going back: revert the merge in the checkout (the links then dangle and the
-  one-entry command falls back to the old names), then `setup.ps1` writes the
-  old settings from the old sample.
+The entry has a 25-second budget. Each git or gpg call gets at most 8 seconds; signing-key cache gets 12 seconds in total, the Japanese-body check gets 8 seconds, and the decision model's curl gets at most 3 seconds or the time remaining. A mandatory check that cannot finish refuses with a way out; an optional check gives no verdict and the later checks continue. GNU `timeout -k 1 27` caps the entry only when GNU timeout is found as `*/bin/timeout`; otherwise the entry has no cap of its own and keeps only its internal 25-second budget. The fallback's 26-second total is counted from the start of the hook command, so time used by the entry is not available again. Its 8-second per-step cutoffs apply only when GNU timeout is available; without it, fallback commands run without their own timeout until the hook's 30-second timeout. Mandatory fallback checks refuse on failure or no time; optional checks are skipped. A check that raises inside the entry also refuses. These limits can be lowered with `PT_ENTRY_LIMIT` and `PT_FALLBACK_LIMIT`.
 
-The one-entry command runs the entry. When the entry file is absent, or python
-is missing, or the entry exits non-zero (a syntax error, a broken python shim),
-it runs the old five or six names in turn, text-only checks first, as the old
-settings did, and each of those falls back to its body in `legacy-checks/` the same
-way. The command refuses (exit 2, with the way out in its message) only when even
-those cannot run: a mandatory check that exits with any non-zero status, even after
-printing something, or, where an old body is about to answer, `jq` (which it reads the command with)
-not working: without it the body would read an empty command and pass. The entry's
-output starts with the line `pretooluse-ran`; the shims and the command strip it, and
-an entry that does not print it (a file cut short, empty, or a python that only exits 0)
-counts as absent. The entry
-also refuses, with the way out in the reason, when one of its checks raises. A git
-or gpg call that does not answer within eight seconds gives no verdict for that
-check; under a load that starves the machine for that long the signing-key check can
-pass where it would have refused, as the old script's timeout did. The installed
-old names must be links into the checkout, as `dotfm` makes them: a copy of a shim
-has nothing beside it and refuses. A session that is refused for every command has
-the user's `!` prefix: those commands do not go through the hooks.
+If the entry cannot read the input as one JSON object—because it is not JSON, is not an object, has a second document, or contains an integer too large for Python—it exits 1 without `pretooluse-ran`, so the old bodies run; the decision-model command is truncated to 8000 characters.
 
-The six hooks failed apart; the one hook is a single place to fail, which is why a
-failing entry falls back to the old checks (above) instead of letting commands
-pass. The hook limit is 30 seconds because the checks share it: the
-signing-key check and the body check each start programs (gpg, yomiyasu), and a
-call that does not answer in the time left gives no verdict. Where the
-old scripts gave up on input they could not parse (a byte order mark, a bad
-byte, a second JSON document), the new one reads what `jq` reads and may refuse.
-The decision model's log shows a probability as Python writes it (`0.95`, not
-`0.950`).
+The entry leaves a plain `SYSTEMONE_LOG=~/path` value literal only while every non-empty, non-comment line of the settings file is plain `KEY=VALUE`; a line containing `$`, `;` or similar shell syntax makes the entry source the whole file through bash, which also expands `~`. The entry does not apply an `export http_proxy=` line from the decision-model settings file to its curl call; the old shell did. The entry does not read unusual `SYSTEMONE_KEEP_ALIVE` values such as `nan` or `1_000` as the old shell did; it reads them as Python reads numbers. The entry does not handle a command ending in two carriage returns as the old shell did. The entry does not write probabilities in the old shell's format (`0.950`); it writes them as Python does (`0.95`).
+
+Two cases are stricter than before, only while the entry itself is broken: if WSL's bash comes first on PATH, the old-checks fallback refuses every command; and if Python or jq is available only through a mise shim in a folder with an untrusted `mise.toml`, the fallback refuses every command. A session refused for every command still has the user's `!` prefix, whose commands skip hooks.
+
+The installed hook files are links into the checkout. The order is: merge main into the checkout that the home folder's links point to; run `dotfm apply` to link `pretooluse.py` into `~/.claude`; then run `setup.ps1` to write the one-entry settings. Merging on GitHub alone changes nothing in the home folder. A copied shim, rather than a link, has nothing beside it and refuses. A session refused for every command still has the user's `!` prefix; those commands skip hooks.
+
+To undo the change, revert the merge in that checkout, then run `setup.ps1` to write the old settings from the old sample. Between the revert and `setup.ps1`, the one-entry command falls back to the old names; after `setup.ps1`, the old settings no longer call the entry at all. The links may dangle, and a copied shim has nothing beside it and refuses. A session refused for every command still has the user's `!` prefix, whose commands skip hooks.
+
+Timing measured on 2026-12-30 on the owner's Windows 11 machine with Git for Windows, using `bash -c '<command>'` as Claude does, 15-run medians with the machine lightly loaded: six old hooks took 1437–1710 ms of process time versus 161–209 ms for the entry, while Claude's displayed wait fell only modestly, from 489–615 ms for the slowest old hook to 415–494 ms for the complete new wrapper; the main saving is process time and process starts, not a dramatic reduction in displayed wait.
+
+The section above, down to the timing, was written by Codex (OpenAI, `codex exec`) from the code and the test results.
 
 A hook array the sample declares replaces the live one whole, so a hook
 added to `settings.json` by hand disappears at the next apply. A hook that
