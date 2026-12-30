@@ -134,7 +134,8 @@ def launches_gui_app(command):
 
 def check_machine_guards(payload):
     # GNU grep -i in a UTF-8 locale folds the long s and the Kelvin sign to s and k; the old script ran under it.
-    command = command_of(payload).replace('\u017f', 's').replace('\u212a', 'k')
+    exact = command_of(payload)  # the two patterns the old script matched without -i read this one
+    command = exact.replace('\u017f', 's').replace('\u212a', 'k')
     if launches_gui_app(command):
         return deny('GUI apps must not be launched from a session: the process inherits the console handles '
                     'and its logs flood the chat. Ask the user to start it (tray, Start menu), or use '
@@ -144,8 +145,8 @@ def check_machine_guards(payload):
         return deny('VS Code must not be launched through a launch verb from a session: the process inherits '
                     'the console handles and corrupts the TUI. Use the bare `code <path>` CLI, which detaches, '
                     'or ask the user to open it.')
-    if (any_line('git +config', command, re.I | re.A) and any_line('--global', command)
-            and any_line(SIGNING_KEYS, command, re.I | re.A) and not any_line('--(get|list)', command)):
+    if (any_line('git +config', command, re.I | re.A) and any_line('--global', exact)
+            and any_line(SIGNING_KEYS, command, re.I | re.A) and not any_line('--(get|list)', exact)):
         return deny('Global signing config is owned by git/signing-gpg.ps1 (GPG, key declared per repository '
                     '— see the pre-commit hook message). Do not rewrite it. Declare a per-repo key with '
                     'Set-GitSigningKey, or ask the user.')
@@ -320,6 +321,11 @@ NOT_FOUND_REASON = ('{program} is not in any absolute PATH folder, so the signin
                     'operation is refused instead of passed. A program found only through a relative PATH entry or '
                     'the working folder is not run. Ask the user to run the command with the leading ! in the prompt, '
                     'which skips this check, or to put {program} in an absolute PATH folder.')
+CONFIGURED_NOT_FOUND_REASON = ('git config gpg.program names {program}, and nothing runnable is there (a full path that '
+                               'does not exist, or a bare name that is in no absolute PATH folder), so the signing key '
+                               'cannot be checked and this signed operation is refused instead of passed. Ask the user '
+                               'to correct gpg.program (to the full path of gpg, or to remove it), or to run the '
+                               'command with the leading ! in the prompt, which skips this check.')
 
 
 def check_gpg_cache(payload):
@@ -343,10 +349,11 @@ def check_gpg_cache(payload):
     key = git_config('user.signingkey', cwd)
     if not key:
         return None
-    gpg = git_config('gpg.program', cwd) or 'gpg'
+    configured = git_config('gpg.program', cwd)
+    gpg = configured or 'gpg'
     known = run_quiet([gpg, '--batch', '--with-colons', '-K', key], cwd, through_bash=True)
     if known == NOT_FOUND:
-        return deny(NOT_FOUND_REASON.format(program=gpg))
+        return deny((CONFIGURED_NOT_FOUND_REASON if configured else NOT_FOUND_REASON).format(program=gpg))
     if known != 0:
         return None
     if run_quiet([gpg, '--batch', '--pinentry-mode', 'error', '--local-user', key, '--clearsign'],

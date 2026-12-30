@@ -117,6 +117,10 @@ class Deadlines(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNotNone(pretooluse.check_machine_guards({'tool_input': {'command': command}}))
 
+    def test_the_folding_does_not_reach_the_patterns_the_old_script_matched_case_sensitively(self):
+        command = 'git config --global commit.gpgsign true #--li\u017ft'  # a long s inside a comment is not --list
+        self.assertIsNotNone(pretooluse.check_machine_guards({'tool_input': {'command': command}}))
+
     def test_an_optional_check_that_cannot_finish_gives_no_verdict(self):
         def hung(payload):
             raise pretooluse.Skipped('slow')
@@ -209,6 +213,21 @@ class Lookups(unittest.TestCase):
         verdict = pretooluse.check_gpg_cache({'tool_input': {'command': 'git commit -m x'}, 'cwd': str(self.base)})
         self.assertIn('"permissionDecision":"deny"', json.dumps(verdict, separators=(',', ':')))
         self.assertIn('absolute PATH folder', json.dumps(verdict))
+
+    def test_a_gpg_program_that_does_not_exist_is_refused_and_the_message_names_the_configured_path(self):
+        real_git_config, real_run_quiet = pretooluse.git_config, pretooluse.run_quiet
+        answers = {'commit.gpgsign': 'true', 'gpg.format': 'openpgp', 'user.signingkey': 'KEY', 'gpg.program': '/gone/bin/gpg'}
+        pretooluse.git_config = lambda name, cwd: answers.get(name)
+        pretooluse.run_quiet = lambda argv, cwd=None, stdin=None, through_bash=False: 127 if argv[0] == '/gone/bin/gpg' else 0
+        try:
+            verdict = pretooluse.check_gpg_cache({'tool_input': {'command': 'git commit -m x'}, 'cwd': str(self.base)})
+        finally:
+            pretooluse.git_config, pretooluse.run_quiet = real_git_config, real_run_quiet
+        text = json.dumps(verdict)
+        self.assertIn('"permissionDecision": "deny"', text)
+        self.assertIn('/gone/bin/gpg', text)
+        self.assertIn('gpg.program', text)
+        self.assertNotIn('is not in any absolute PATH folder', text)
 
     def test_a_bare_gpg_program_name_found_only_in_the_working_folder_is_not_run(self):
         self.put(self.base, 'my-gpg')

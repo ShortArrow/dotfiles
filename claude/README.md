@@ -93,6 +93,14 @@ The entry leaves a plain `SYSTEMONE_LOG=~/path` value literal only while every n
 
 Two cases are stricter than before, only while the entry itself is broken: if WSL's bash comes first on PATH, the old-checks fallback refuses every command; and if Python or jq is available only through a mise shim in a folder with an untrusted `mise.toml`, the fallback refuses every command. A session refused for every command still has the user's `!` prefix, whose commands skip hooks.
 
+A signed operation such as a commit, tag, or merge with signing on is refused when git or the gpg program cannot be found in an absolute PATH folder; the old script passed in that case. Inside the hook command Python inherits Git Bash's PATH, so this should not show in normal use, but it was not tested on a second machine.
+
+If `git config gpg.program` is set to a full path that no longer exists, every signed commit is refused. The message names the configured path and says to correct `gpg.program` or run the command with the leading `!`, which skips this check.
+
+A cwd that cannot be converted in time refuses the signed operation instead of allowing it through unchecked. In particular, a cygpath conversion that does not answer in time ends the mandatory signing-key check with no verdict, and the mandatory check therefore refuses.
+
+The machine guards are stricter than under Git for Windows' grep: a command spelt with the long s (U+017F) or the Kelvin sign (U+212A) counts as the same word as one spelt with s or k, because GNU grep `-i` folds them in a UTF-8 locale and the old script ran under it. The comparison test skips new-only refusals containing those two characters, so it does not itself show what GNU grep folds; the Linux CI leg, where the old script is GNU grep, does. The `gpg --clearsign` and `cmd /K` matching follows Perl's folding of the same two characters. Python's case-insensitive match also treats the dotless i and the dotted capital I as i there, which Perl does not; that only refuses more, and is left because it fails closed.
+
 The installed hook files are links into the checkout. The order is: merge main into the checkout that the home folder's links point to; run `dotfm apply` to link `pretooluse.py` into `~/.claude`; then run `setup.ps1` to write the one-entry settings. Merging on GitHub alone changes nothing in the home folder. A copied shim, rather than a link, has nothing beside it and refuses. A session refused for every command still has the user's `!` prefix; those commands skip hooks.
 
 To undo the change, revert the merge in that checkout, then run `setup.ps1` to write the old settings from the old sample. Between the revert and `setup.ps1`, the one-entry command falls back to the old names; after `setup.ps1`, the old settings no longer call the entry at all. The links may dangle, and a copied shim has nothing beside it and refuses. A session refused for every command still has the user's `!` prefix, whose commands skip hooks.
