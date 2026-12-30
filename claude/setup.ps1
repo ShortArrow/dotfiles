@@ -23,4 +23,5 @@ Update-JsonSettingsFile `
   -SettingsPath (Join-Path $env:USERPROFILE '.claude/settings.json') `
   -SamplePath (Join-Path $PSScriptRoot 'settings.sample.json') `
   -ProtectedKeys @('permissions', 'autoMode') `
-  -HooksRecordPath (Join-Path $env:USERPROFILE '.claude/settings.hooks.applied.json') | Out-Null
+  -HooksRecordPath (Join-Path $env:USERPROFILE '.claude/settings.hooks.applied.json') `
+  -LegacyHooksPath (Join-Path $PSScriptRoot 'settings.hooks.legacy.json') | Out-Null

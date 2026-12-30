@@ -336,7 +336,7 @@ Describe 'Convert-SettingsLinkToFile' {
 Describe 'Update-JsonSettingsFile and the hooks record' {
     BeforeAll {
         function Write-DotfileOk { param($Message) }
-        function Write-DotfileWarn { param($Message) }
+        function Write-DotfileWarn { param($Message) [void]$script:warnings.Add($Message) }
         function Write-Json($Path, $Value) { Set-Content -LiteralPath $Path -Value ($Value | ConvertTo-Json -Depth 20) -Encoding UTF8 }
         function New-Entry($Command) { @{ matcher = 'Bash'; hooks = @(@{ type = 'command'; command = $Command }) } }
         function Commands($Path) {
@@ -345,6 +345,7 @@ Describe 'Update-JsonSettingsFile and the hooks record' {
     }
 
     BeforeEach {
+        $script:warnings = [System.Collections.ArrayList]::new()
         $script:dir = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:dir | Out-Null
         $script:settings = Join-Path $script:dir 'settings.json'
@@ -399,6 +400,48 @@ Describe 'Update-JsonSettingsFile and the hooks record' {
 
         Test-Path -LiteralPath $script:record | Should -BeFalse
         Set-ItemProperty -LiteralPath $script:settings -Name IsReadOnly -Value $false
+    }
+
+    It 'LEGACY-SEED: with no record, the hooks an older repository wrote are known as the repository''s and leave' {
+        $legacy = Join-Path $script:dir 'legacy.json'
+        Write-Json $legacy @{ PreToolUse = @(New-Entry 'old') }
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'new') } }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'old'; New-Entry 'foreign') } }
+
+        Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record -LegacyHooksPath $legacy | Out-Null
+
+        Commands $script:settings | Should -Be @('new', 'foreign')
+    }
+
+    It 'LEGACY-IGNORED: with a record, the legacy list is not read and an unknown hook stays' {
+        $legacy = Join-Path $script:dir 'legacy.json'
+        Write-Json $legacy @{ PreToolUse = @(New-Entry 'old') }
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'new') } }
+        Write-Json $script:record @{ PreToolUse = @(New-Entry 'new') }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'old') } }
+
+        Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record -LegacyHooksPath $legacy | Out-Null
+
+        Commands $script:settings | Should -Be @('new', 'old')
+    }
+
+    It 'NEAR-COPY: a kept hook that differs from a sample hook only in spacing, quotes or slashes is named in a warning' {
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'bash ~/.claude/x.sh') } }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'bash  "~/.claude/x.sh"'; New-Entry 'unrelated') } }
+
+        Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record | Out-Null
+
+        @($script:warnings | Where-Object { $_ -like '*bash  "~/.claude/x.sh"*' }).Count | Should -Be 1
+        @($script:warnings | Where-Object { $_ -like '*unrelated*' }).Count | Should -Be 0
+    }
+
+    It 'NO-HOOKS-IN-SAMPLE: a sample with no hooks key neither fails nor touches the settings hooks' {
+        Write-Json $script:sample @{ model = 'm' }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'foreign') } }
+
+        { Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record } | Should -Not -Throw
+
+        Commands $script:settings | Should -Be @('foreign')
     }
 
     It '記録の場所を渡さない呼び出しは、これまでどおり hooks をまるごと置き換え、記録を作らない' {

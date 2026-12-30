@@ -355,6 +355,53 @@ function Write-HooksRecord
   Set-Content -LiteralPath $Path -Value (($hooks | ConvertTo-Json -Depth 20)) -Encoding UTF8
 }
 
+function Get-HookCommandShape
+{
+  # A command with its spacing, quotes and slash direction taken out, so two spellings of one command meet.
+  param([string]$Command)
+  return (($Command -replace '[''"]', '' -replace '\\', '/' -replace '\s+', ' ').Trim())
+}
+
+function Write-NearCopyWarnings
+{
+  <#
+  .SYNOPSIS
+  Warn about a hook that stays beside a sample hook it only respells.
+
+  .DESCRIPTION
+  A hand-edited copy of a repository hook is not the repository's hook by
+  identity, so it stays, and the original runs beside it. The warning names the
+  copy so it can be removed by hand.
+  #>
+  param([Parameter(Mandatory)]$Merged, [Parameter(Mandatory)]$Sample)
+
+  if ($Sample.PSObject.Properties.Name -notcontains 'hooks') { return }
+  $sampleHooks = ConvertTo-HashtableDeep -InputObject $Sample.hooks
+  $mergedHooks = $Merged['hooks']
+  if (($null -eq $sampleHooks) -or ($null -eq $mergedHooks)) { return }
+  foreach ($event in $mergedHooks.Keys)
+  {
+    $exact = Get-HookEntryKeys -Groups $(if ($sampleHooks.Contains($event)) { $sampleHooks[$event] } else { @() })
+    $shapes = @(foreach ($group in @($(if ($sampleHooks.Contains($event)) { $sampleHooks[$event] } else { @() })))
+    {
+      foreach ($hook in @($group['hooks'])) { if ($hook.Contains('command')) { Get-HookCommandShape -Command $hook['command'] } }
+    })
+    foreach ($group in @($mergedHooks[$event]))
+    {
+      if ($group -isnot [System.Collections.IDictionary] -or -not $group.Contains('hooks')) { continue }
+      foreach ($hook in @($group['hooks']))
+      {
+        if (($hook -isnot [System.Collections.IDictionary]) -or -not $hook.Contains('command')) { continue }
+        if ($exact.Contains((Get-HookEntryKey -Group $group -Hook $hook))) { continue }
+        if ($shapes -contains (Get-HookCommandShape -Command $hook['command']))
+        {
+          Write-DotfileWarn "kept hook respells a repository hook, so both run: [$event] $($hook['command'])"
+        }
+      }
+    }
+  }
+}
+
 function Update-JsonSettingsFile
 {
   <#
@@ -376,7 +423,9 @@ function Update-JsonSettingsFile
     [Parameter(Mandatory)][string]$SamplePath,
     [string[]]$ProtectedKeys = @(),
     # Where the sample's hooks are remembered between applies; when given, a hook added by hand stays.
-    [string]$HooksRecordPath
+    [string]$HooksRecordPath,
+    # Hooks that older versions of the repository wrote: read as the previous apply's when there is no record yet.
+    [string]$LegacyHooksPath
   )
 
   $sample = Get-Content -LiteralPath $SamplePath -Raw | ConvertFrom-Json
@@ -388,9 +437,15 @@ function Update-JsonSettingsFile
 
   $mergeArguments = @{ Current = $current; Sample = $sample; ProtectedKeys = $ProtectedKeys }
   if ($HooksRecordPath) {
-    $mergeArguments['AppliedHooks'] = Read-HooksRecord -Path $HooksRecordPath
+    $mergeArguments['AppliedHooks'] = if ((-not (Test-Path -LiteralPath $HooksRecordPath)) -and $LegacyHooksPath -and (Test-Path -LiteralPath $LegacyHooksPath)) {
+      Read-HooksRecord -Path $LegacyHooksPath
+    } else {
+      Read-HooksRecord -Path $HooksRecordPath
+    }
   }
   $merged = Merge-JsonSettings @mergeArguments
+
+  if ($HooksRecordPath) { Write-NearCopyWarnings -Merged $merged -Sample $sample }
 
   $unchanged = ($null -ne $current) -and
                ((ConvertTo-CanonicalJson -InputObject $current) -eq
