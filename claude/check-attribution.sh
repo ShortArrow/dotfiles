@@ -16,12 +16,20 @@ input=$(cat)
 if [ -n "$py" ] && [ -s "$dir/pretooluse.py" ]; then
   # Not exec: a python that starts and fails (a broken shim, an entry with a syntax error) leaves
   # its exit code non-zero, and then the old body below answers instead of nobody.
-  if out=$(printf '%s' "$input" | "$py" "$dir/pretooluse.py" --only attribution); then
+  # The entry's first line says it ran: an entry cut short, or a python that only exits 0, says nothing.
+  if out=$(printf '%s' "$input" | "$py" "$dir/pretooluse.py" --only attribution) && [ "${out%%$'\n'*}" = pretooluse-ran ]; then
+    out=${out#pretooluse-ran}
+    out=${out#$'\n'}
     [ -z "$out" ] || printf '%s\n' "$out"
     exit 0
   fi
 fi
 if [ -f "$dir/legacy-checks/check-attribution.sh" ]; then
+  # The old body reads the command with jq and passes when jq gives nothing: refuse instead.
+  if ! printf '{}' | jq -e . >/dev/null 2>&1; then
+    echo "check-attribution.sh: jq, which the old body reads the command with, does not work, so this command is refused instead of passing unchecked" >&2
+    exit 2
+  fi
   printf '%s' "$input" | bash "$dir/legacy-checks/check-attribution.sh"
   exit $?
 fi

@@ -121,8 +121,11 @@ it runs the old five or six names in turn, text-only checks first, as the old
 settings did, and each of those falls back to its body in `legacy-checks/` the same
 way. The command refuses (exit 2, with the way out in its message) only when even
 those cannot run: a mandatory check that exits with any non-zero status, even after
-printing something, or the old checks' own reader `jq` being absent (without it they
-would read an empty command and pass). An entry file of zero bytes counts as absent. The entry
+printing something, or, where an old body is about to answer, `jq` (which it reads the command with)
+not working: without it the body would read an empty command and pass. The entry's
+output starts with the line `pretooluse-ran`; the shims and the command strip it, and
+an entry that does not print it (a file cut short, empty, or a python that only exits 0)
+counts as absent. The entry
 also refuses, with the way out in the reason, when one of its checks raises. A git
 or gpg call that does not answer within eight seconds gives no verdict for that
 check; under a load that starves the machine for that long the signing-key check can

@@ -546,7 +546,11 @@ CHECKS = {
 }
 
 
+RAN = 'pretooluse-ran'  # first line of the output: a caller that does not see it knows the entry did not run
+
+
 def main(argv):
+    sys.stdout.buffer.write((RAN + '\n').encode('ascii'))
     names = list(CHECKS)
     if argv[:1] == ['--only']:
         names = [n for n in (argv[1] if len(argv) > 1 else '').split(',') if n in CHECKS]

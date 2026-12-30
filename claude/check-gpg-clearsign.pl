@@ -22,7 +22,7 @@ if (-s $entry) {
   # Not exec: a python that starts and fails leaves a non-zero status, and then the old body answers.
   for my $python ('python', 'python3') {
     my $out = `$python "$entry" --only gpg-clearsign < "$saved" 2>/dev/null`;
-    if ($? == 0) { print $out; exit 0; }
+    if ($? == 0 && $out =~ s/\Apretooluse-ran\n?//) { print $out; exit 0; }
   }
 }
 if (-f $old) {

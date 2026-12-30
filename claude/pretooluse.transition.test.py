@@ -136,6 +136,38 @@ class Transition(unittest.TestCase):
         self.install(tree, entry_link=True)
         self.assert_guard_holds(self.settings_commands())
 
+    def test_an_entry_that_does_nothing_does_not_let_everything_pass(self):
+        sources = {'a newline': '\n', 'a byte order mark': '\ufeff', 'spaces': '   ',
+                   'cut short': 'import sys\n', 'only stderr': 'import sys\nsys.stderr.write("x")\n'}
+        home = self.home / '.claude'
+        triggers = (('check-attribution.sh', REFUSED), ('check-machine-guards.sh', {'tool_input': {'command': 'start zebar'}}))
+        for label, source in sources.items():
+            shutil.rmtree(self.base / 'new-tree', True)
+            for old in home.iterdir():
+                old.unlink()
+            tree = self.new_tree()
+            (tree / 'pretooluse.py').write_text(source, encoding='utf-8')
+            self.install(tree, entry_link=True)
+            for name, payload in triggers:
+                with self.subTest(entry=label, shim=name):
+                    done = self.run_command(f'bash "{home.as_posix()}/{name}"', payload)
+                    self.assertIn(b'deny', done.stdout)  # the old body answers
+            with self.subTest(entry=label, shim='the hook command'):
+                done = self.run_command(self.settings_commands()[0], REFUSED)
+                self.assertIn(b'deny', done.stdout)
+
+    def test_the_two_hook_commands_are_the_same(self):
+        self.assertEqual(len(set(self.settings_commands())), 1)
+
+    def test_a_missing_jq_does_not_matter_while_the_entry_can_be_found(self):
+        self.install(self.new_tree(), entry_link=False)  # the settings are merged, the link is not made yet
+        path = os.pathsep.join(d for d in os.environ['PATH'].split(os.pathsep)
+                               if not any(Path(d, n).exists() for n in ('jq', 'jq.exe')))
+        fine = self.run_command(self.settings_commands()[0], FINE, path=path)
+        self.assertEqual((fine.returncode, fine.stdout.strip()), (0, b''), fine.stderr)
+        refused = self.run_command(self.settings_commands()[0], REFUSED, path=path)
+        self.assertIn(b'deny', refused.stdout)
+
     def test_a_mandatory_check_that_prints_and_then_fails_refuses(self):
         tree = self.new_tree()
         (tree / 'pretooluse.py').write_text('def broken(:\n')  # so the old names run

@@ -171,6 +171,13 @@ def run_old(name, payload, env):
     return json.loads(text) if text else None
 
 
+def without_ran(text):
+    """The entry's output without its first line, which only says that it ran."""
+    first, _, rest = text.partition('\n')
+    assert first == pretooluse.RAN, text
+    return rest
+
+
 class Equivalence(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -235,7 +242,8 @@ class Equivalence(unittest.TestCase):
     def raw_run(self, name, raw, new):
         argv = [sys.executable, str(HERE / 'pretooluse.py'), '--only', name] if new else OLD[name]
         done = subprocess.run(argv, input=raw, capture_output=True, env=self.env)
-        text = done.stdout.decode('utf-8').strip()
+        text = done.stdout.decode('utf-8')
+        text = without_ran(text).strip() if new else text.strip()
         return json.loads(text) if text else None
 
     def test_input_that_jq_reads_and_a_strict_parser_does_not(self):
@@ -387,7 +395,7 @@ class Equivalence(unittest.TestCase):
         done = subprocess.run([sys.executable, str(HERE / 'pretooluse.py')],
                               input=json.dumps(self.payload(command)).encode('utf-8'),
                               capture_output=True, env=self.env)
-        return done.stdout.decode('utf-8')
+        return without_ran(done.stdout.decode('utf-8'))
 
     def test_a_command_two_checks_refuse_gets_one_line_from_the_first_of_them(self):
         # attribution, then machine guards, then gpg --clearsign: the order the old settings listed them
@@ -436,7 +444,7 @@ class Equivalence(unittest.TestCase):
             pretooluse.main([])
         finally:
             pretooluse.CHECKS, sys.stdin, sys.stdout = real_checks, real_stdin, real_stdout
-        return out.getvalue().decode('utf-8')
+        return without_ran(out.getvalue().decode('utf-8'))
 
     def recorder(self, calls, name, result=None):
         def check(payload):
@@ -471,7 +479,20 @@ class Equivalence(unittest.TestCase):
     def test_the_budget_fits_inside_the_hook_limit(self):
         settings = json.loads((HERE / 'settings.sample.json').read_text(encoding='utf-8'))
         limit = min(h['timeout'] for g in settings['hooks']['PreToolUse'] for h in g['hooks'])
-        self.assertLess(SHIPPED_BUDGET, limit)
+        self.assertLessEqual(SHIPPED_BUDGET, limit - 5)  # room for starting python and printing
+        self.assertGreaterEqual(SHIPPED_BUDGET, 10)
+        self.assertLessEqual(pretooluse.STEP_LIMIT, 10)
+        self.assertGreaterEqual(pretooluse.STEP_LIMIT, 3)
+
+    def test_a_call_gets_what_is_left_of_the_budget_and_no_more_than_one_step(self):
+        import time
+        pretooluse.BUDGET = SHIPPED_BUDGET
+        pretooluse.STARTED = time.monotonic()
+        self.assertEqual(pretooluse.time_left(), pretooluse.STEP_LIMIT)
+        pretooluse.STARTED = time.monotonic() - (SHIPPED_BUDGET - 3)
+        self.assertAlmostEqual(pretooluse.time_left(), 3, delta=0.5)
+        pretooluse.STARTED = time.monotonic() - SHIPPED_BUDGET - 100
+        self.assertEqual(pretooluse.time_left(), 0.5)
 
     def test_the_entry_gives_the_first_refusal_in_the_old_order(self):
         order = ('attribution', 'machine-guards', 'gpg-clearsign')
@@ -483,7 +504,7 @@ class Equivalence(unittest.TestCase):
                                   input=json.dumps(self.payload(command)).encode('utf-8'),
                                   capture_output=True, env=self.env)
             with self.subTest(command=command):
-                self.assertEqual(json.loads(done.stdout.decode('utf-8')), expected)
+                self.assertEqual(json.loads(without_ran(done.stdout.decode('utf-8'))), expected)
 
 
 if __name__ == '__main__':
