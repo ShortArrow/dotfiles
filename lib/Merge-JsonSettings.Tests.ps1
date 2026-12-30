@@ -56,6 +56,15 @@ Describe 'Merge-JsonSettings' {
 
             $merged.permissions.allow | Should -Be @('Bash(git:*)')
         }
+
+        It '保護キーはキー名の大文字小文字が違っても守る' {
+            $current = @{ Model = 'machine-local' }
+            $sample = @{ model = 'shared' }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -ProtectedKeys 'Model'
+
+            $merged.Model | Should -Be 'machine-local'
+        }
     }
 
     Context 'Windows Terminal の形' {
@@ -124,6 +133,24 @@ Describe 'Merge-JsonSettings' {
                 Should -Not -Be (ConvertTo-CanonicalJson -InputObject $b)
         }
 
+        It '多数のキーを逆順に入れた二つも、キーを並べ替えて同じとみなす' {
+            $forward = @{}
+            $reverse = @{}
+            1..40 | ForEach-Object { $forward["key$_"] = $_ }
+            40..1 | ForEach-Object { $reverse["key$_"] = $_ }
+
+            ConvertTo-CanonicalJson -InputObject $forward |
+                Should -BeExactly (ConvertTo-CanonicalJson -InputObject $reverse)
+        }
+
+        It '深い入れ子の奥の値の違いも見落とさない' {
+            $a = @{ l1 = @{ l2 = @{ l3 = @{ l4 = @{ l5 = 'old' } } } } }
+            $b = @{ l1 = @{ l2 = @{ l3 = @{ l4 = @{ l5 = 'new' } } } } }
+
+            ConvertTo-CanonicalJson -InputObject $a |
+                Should -Not -BeExactly (ConvertTo-CanonicalJson -InputObject $b)
+        }
+
         It 'マージを二度かけても結果が変わらない' {
             $current = @{ permissions = @{ allow = @('Bash(git:*)') }; model = 'opus' }
             $sample = @{ attribution = @{ sessionUrl = $false } }
@@ -137,6 +164,12 @@ Describe 'Merge-JsonSettings' {
     }
 
     Context '入力を壊さない' {
+        It 'Sample が null でも Current をそのまま返す' {
+            $merged = Merge-JsonSettings -Current @{ model = 'opus' } -Sample $null
+
+            $merged.model | Should -Be 'opus'
+        }
+
         It '渡された Current を書き換えない' {
             $current = @{ attribution = @{ sessionUrl = $true } }
             $sample = @{ attribution = @{ sessionUrl = $false } }
@@ -179,6 +212,25 @@ Describe 'Convert-SettingsLinkToFile' {
         Test-Path -LiteralPath $target | Should -BeFalse
     }
 
+    It '相対パスのリンクはリンクのあるフォルダを起点にリンク先を読む' {
+        Set-Content -LiteralPath $target -Value '{"a":1}' -NoNewline
+        New-Item -ItemType SymbolicLink -Path $settings -Target 'repo-settings.json' | Out-Null
+
+        Convert-SettingsLinkToFile -Path $settings -FallbackContent '{"fallback":true}' | Should -Be 'converted'
+
+        Get-Content -LiteralPath $settings -Raw | Should -Be '{"a":1}'
+    }
+
+    It 'リンク先がファイルでなくフォルダなら FallbackContent で普通のファイルを作る' {
+        $folder = New-Item -ItemType Directory -Path (Join-Path $dir 'a-folder')
+        New-Item -ItemType SymbolicLink -Path $settings -Target $folder.FullName | Out-Null
+
+        Convert-SettingsLinkToFile -Path $settings -FallbackContent '{"fallback":true}' | Should -Be 'converted'
+
+        (Get-Item -LiteralPath $settings -Force).PSIsContainer | Should -BeFalse
+        Get-Content -LiteralPath $settings -Raw | Should -Be '{"fallback":true}'
+    }
+
     It '普通のファイルには触れない' {
         Set-Content -LiteralPath $settings -Value '{"mine":1}' -NoNewline
 
@@ -191,5 +243,82 @@ Describe 'Convert-SettingsLinkToFile' {
         Convert-SettingsLinkToFile -Path $settings -FallbackContent '{"fallback":true}' | Should -Be 'noop'
 
         Test-Path -LiteralPath $settings | Should -BeFalse
+    }
+}
+
+Describe 'Update-JsonSettingsFile' {
+    BeforeAll {
+        . $PSScriptRoot/_lib.ps1
+
+        function Invoke-Update {
+            <#
+            .SYNOPSIS
+              Run Update-JsonSettingsFile and split what it returned from what it printed.
+            #>
+            param([string]$SettingsPath, [string]$SamplePath, [string[]]$ProtectedKeys = @())
+            $all = @(Update-JsonSettingsFile -SettingsPath $SettingsPath -SamplePath $SamplePath `
+                    -ProtectedKeys $ProtectedKeys 6>&1)
+            [pscustomobject]@{
+                Result = ($all | Where-Object { $_ -is [string] })
+                Messages = (($all | Where-Object { $_ -isnot [string] }) | ForEach-Object { "$_" }) -join "`n"
+            }
+        }
+    }
+
+    BeforeEach {
+        $dir = Join-Path $TestDrive ([guid]::NewGuid())
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $settings = Join-Path $dir 'settings.json'
+        $samplePath = Join-Path $dir 'sample.json'
+    }
+
+    It '設定ファイルもそのフォルダも無ければ作り、深い入れ子も欠けずに書く' {
+        $settings = Join-Path $dir 'not-yet\settings.json'
+        Set-Content -LiteralPath $samplePath -Value '{"a":{"b":{"c":{"d":{"e":"deep"}}}}}'
+
+        $run = Invoke-Update -SettingsPath $settings -SamplePath $samplePath
+
+        $run.Result | Should -Be 'merged'
+        $run.Messages | Should -BeExactly "    merged $settings"
+        (Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).a.b.c.d.e | Should -Be 'deep'
+    }
+
+    It '合成しても変わらなければ書き直さず、バックアップも作らない' {
+        Set-Content -LiteralPath $samplePath -Value '{"shared":1}'
+        Set-Content -LiteralPath $settings -Value '{"mine":2,"shared":1}' -NoNewline
+
+        $run = Invoke-Update -SettingsPath $settings -SamplePath $samplePath
+
+        $run.Result | Should -Be 'noop'
+        $run.Messages | Should -BeExactly "    noop  $settings"
+        Get-Content -LiteralPath $settings -Raw | Should -BeExactly '{"mine":2,"shared":1}'
+        Get-ChildItem -LiteralPath $dir -Filter 'settings.json.bak.*' | Should -BeNullOrEmpty
+    }
+
+    It '変わるときは書き直す前の内容をバックアップに残し、マシン固有のキーは残す' {
+        Set-Content -LiteralPath $samplePath -Value '{"shared":"new"}'
+        Set-Content -LiteralPath $settings -Value '{"mine":2,"shared":"old"}' -NoNewline
+
+        $run = Invoke-Update -SettingsPath $settings -SamplePath $samplePath
+
+        $run.Result | Should -Be 'merged'
+        $backup = @(Get-ChildItem -LiteralPath $dir -Filter 'settings.json.bak.*')
+        $backup.Count | Should -Be 1
+        Get-Content -LiteralPath $backup[0].FullName -Raw | Should -BeExactly '{"mine":2,"shared":"old"}'
+        $run.Messages | Should -Match ([regex]::Escape("backup $settings -> $($backup[0].FullName)"))
+        $written = Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json
+        $written.shared | Should -Be 'new'
+        $written.mine | Should -Be 2
+    }
+
+    It '保護キーは sample にあっても書き込まない' {
+        Set-Content -LiteralPath $samplePath -Value '{"shared":1,"local":"from-sample"}'
+        Set-Content -LiteralPath $settings -Value '{"local":"mine"}' -NoNewline
+
+        Invoke-Update -SettingsPath $settings -SamplePath $samplePath -ProtectedKeys 'local' | Out-Null
+
+        $written = Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json
+        $written.local | Should -Be 'mine'
+        $written.shared | Should -Be 1
     }
 }

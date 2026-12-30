@@ -49,6 +49,18 @@ Describe 'Compare-DeclaredPath' {
         $r.Undeclared | Should -BeNullOrEmpty
     }
 
+    It '宣言の行の前後の空白は比べる前に除く' {
+        $r = Compare-DeclaredPath -Declared '  C:\a  ' -Actual 'C:\a'
+        $r.Missing | Should -BeNullOrEmpty
+        $r.Undeclared | Should -BeNullOrEmpty
+    }
+
+    It '実際の PATH の空白だけの項目は未宣言に数えない' {
+        $r = Compare-DeclaredPath -Declared 'C:\a' -Actual 'C:\a;   ;'
+        $r.Missing | Should -BeNullOrEmpty
+        $r.Undeclared | Should -BeNullOrEmpty
+    }
+
     It '順序の違いは差分にしない' {
         $r = Compare-DeclaredPath -Declared 'C:\a', 'C:\b' -Actual 'C:\b;C:\a'
         $r.Missing | Should -BeNullOrEmpty

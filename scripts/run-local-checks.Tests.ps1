@@ -63,6 +63,29 @@ Describe 'run-local-checks.ps1' {
         Get-Content -LiteralPath (Join-Path $out 'summary.txt') -Raw | Should -Match '(?m)^\s*[1-9]\d*\s+bad\.test\.sh\r?$'
     }
 
+    It 'lists the checks in name order in summary.txt however they finish' {
+        $slow = Join-Path $repo 'a-slow.test.sh'
+        Set-Content -LiteralPath $slow -Value 'sleep 2'
+        git -C $repo add -A
+
+        & $runner -Repo $repo -Out $out -Parallel 2 *> $null
+
+        $names = @(Get-Content -LiteralPath (Join-Path $out 'summary.txt') | ForEach-Object { ($_.Trim() -split '\s+', 2)[1] })
+        $names.Count | Should -Be 4
+        $names | Should -Be @($names | Sort-Object)
+    }
+
+    It 'reports a failing Pester file by its exit code' {
+        Remove-Item -LiteralPath (Join-Path $repo 'bad.test.sh')
+        Set-Content -LiteralPath (Join-Path $repo 'failing.Tests.ps1') -Value "Describe 'x' { It 'fails' { 1 | Should -Be 2 } }"
+        git -C $repo add -A
+
+        & $runner -Repo $repo -Out $out *> $null
+
+        $LASTEXITCODE | Should -Be 1
+        Get-Content -LiteralPath (Join-Path $out 'summary.txt') -Raw | Should -Match '(?m)^\s*[1-9]\d*\s+failing\.Tests\.ps1\r?$'
+    }
+
     It 'stops before running anything when HEAVY_JOB_PRIORITY is not a value the platform takes' {
         $env:HEAVY_JOB_PRIORITY = 'High'
 
@@ -158,6 +181,49 @@ Describe 'Get-HeavyJobSetting' {
         $env:HEAVY_JOB_CPUS = "FF`n"
 
         { Get-HeavyJobSetting -Platform Windows } | Should -Throw '*HEAVY_JOB_CPUS*'
+    }
+
+    It 'defaults to nice 19 on Linux and macOS and to every core, as an integer' -TestCases @(
+        @{ Platform = 'Linux' }
+        @{ Platform = 'MacOS' }
+    ) {
+        $s = Get-HeavyJobSetting -Platform $Platform
+
+        $s.Priority | Should -BeOfType [int]
+        $s.Priority | Should -Be 19
+        $s.Cpus | Should -BeNullOrEmpty
+    }
+
+    It 'defaults to Idle on every core on Windows' {
+        $s = Get-HeavyJobSetting -Platform Windows
+
+        $s.Priority | Should -BeExactly 'Idle'
+        $s.Cpus | Should -BeNullOrEmpty
+    }
+
+    It 'takes only Idle or BelowNormal on Windows' -TestCases @(
+        @{ Value = 'Normal' }
+        @{ Value = 'High' }
+    ) {
+        $env:HEAVY_JOB_PRIORITY = $Value
+
+        { Get-HeavyJobSetting -Platform Windows } | Should -Throw '*HEAVY_JOB_PRIORITY*'
+    }
+
+    It 'refuses a Windows mask of zero in any spelling' -TestCases @(
+        @{ Value = '0' }
+        @{ Value = '0000' }
+        @{ Value = '0x0' }
+    ) {
+        $env:HEAVY_JOB_CPUS = $Value
+
+        { Get-HeavyJobSetting -Platform Windows } | Should -Throw '*HEAVY_JOB_CPUS*'
+    }
+
+    It 'reads a Windows mask written with a 0x prefix' -Skip:(-not $IsWindows) {
+        $env:HEAVY_JOB_CPUS = '0x1'
+
+        (Get-HeavyJobSetting -Platform Windows).Cpus | Should -Be 1
     }
 
     It 'reads <Platform> values without a newline' -TestCases @(

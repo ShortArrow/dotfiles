@@ -2,6 +2,12 @@ BeforeAll {
     . $PSScriptRoot/Start-Zebar.ps1
 }
 
+Describe 'Start-Zebar.ps1' {
+    It '起動する zebar.exe の既定は %LOCALAPPDATA% の zebar-tao-fix のビルド' {
+        $Executable | Should -Be (Join-Path $env:LOCALAPPDATA 'zebar-tao-fix/zebar.exe')
+    }
+}
+
 Describe 'Move-ZebarStderrLog' {
     BeforeEach {
         $root = New-Item -ItemType Directory (Join-Path $TestDrive ([guid]::NewGuid()))
