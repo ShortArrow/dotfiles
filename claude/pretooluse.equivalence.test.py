@@ -173,6 +173,8 @@ def run_old(name, payload, env):
 
 def without_ran(text):
     """The entry's output without its first line, which only says that it ran."""
+    if not text:
+        return ''  # the entry gave no answer at all: the caller falls back to the old checks
     first, _, rest = text.partition('\n')
     assert first == pretooluse.RAN, text
     return rest
@@ -426,6 +428,22 @@ class Equivalence(unittest.TestCase):
             payload = {'tool_input': {'command': command}, 'cwd': str(repo)}
             with self.subTest(command=command):
                 self.assertIsNone(pretooluse.CHECKS['gpg-cache'](payload))
+
+    def test_input_python_cannot_read_gives_no_answer_so_the_old_checks_decide(self):
+        for raw in (b'{"n":' + b'1' * 4301 + b',"tool_input":{"command":"x"}}', b'[1]', b'not json', b''):
+            done = subprocess.run([sys.executable, str(HERE / 'pretooluse.py')], input=raw, capture_output=True, env=self.env)
+            with self.subTest(raw=raw[:12]):
+                self.assertEqual((done.returncode, done.stdout), (1, b''))
+        done = subprocess.run([sys.executable, str(HERE / 'pretooluse.py'), '--only', 'nonsense'], input=b'{}',
+                              capture_output=True, env=self.env)
+        self.assertEqual((done.returncode, done.stdout), (1, b''))
+
+    def test_the_marker_is_printed_once_the_checks_have_finished(self):
+        out = self.run_main_with({n: (lambda payload: None) for n in pretooluse.CHECKS})
+        self.assertEqual(out, '')  # run_main_with strips the marker; what is left is the verdict
+        done = subprocess.run([sys.executable, str(HERE / 'pretooluse.py')],
+                              input=b'{"tool_input":{"command":"ls"}}', capture_output=True, env=self.env)
+        self.assertEqual(done.stdout.decode().strip(), pretooluse.RAN)
 
     def run_main_with(self, checks):
         """Runs main() with the given checks in place of the real ones; returns the stdout text."""

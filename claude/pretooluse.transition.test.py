@@ -164,6 +164,56 @@ class Transition(unittest.TestCase):
                 done = self.run_command(self.settings_commands()[0], REFUSED)
                 self.assertIn(b'deny', done.stdout)
 
+    BASH_SHIMS = ('check-attribution.sh', 'check-machine-guards.sh', 'check-gpg-cache.sh', 'judge-command.sh')
+
+    def test_every_shim_falls_back_when_the_entry_finishes_badly(self):
+        triggers = (('check-attribution.sh', REFUSED), ('check-machine-guards.sh', {'tool_input': {'command': 'start zebar'}}),
+                    ('check-gpg-clearsign.pl', {'tool_input': {'command': 'gpg --clearsign'}}))
+        entries = {'the marker and then a failure': 'import sys\nprint("pretooluse-ran")\nsys.exit(1)\n',
+                   'no marker': 'print("hello")\n', 'a longer first line': 'print("pretooluse-ranX")\n'}
+        home = self.home / '.claude'
+        for label, source in entries.items():
+            shutil.rmtree(self.base / 'new-tree', True)
+            for old in home.iterdir():
+                old.unlink()
+            tree = self.new_tree()
+            (tree / 'pretooluse.py').write_text(source, encoding='utf-8')
+            self.install(tree, entry_link=True)
+            for name, payload in triggers:
+                runner = 'perl' if name.endswith('.pl') else 'bash'
+                with self.subTest(entry=label, shim=name):
+                    done = self.run_command(f'{runner} "{home.as_posix()}/{name}"', payload)
+                    self.assertIn(b'deny', done.stdout)
+            for name, payload in triggers:
+                with self.subTest(entry=label, shim='the hook command', check=name):
+                    done = self.run_command(self.settings_commands()[0], payload)
+                    self.assertIn(b'deny', done.stdout)
+
+    def test_every_bash_shim_refuses_when_jq_fails_and_an_old_body_would_answer(self):
+        tree = self.new_tree()
+        (tree / 'pretooluse.py').write_text('def broken(:\n')
+        self.install(tree, entry_link=True)
+        home = self.home / '.claude'
+        for name in self.BASH_SHIMS:
+            with self.subTest(shim=name):
+                done = self.run_command(f'bash "{home.as_posix()}/{name}"', FINE, path=self.path_with_broken_jq())
+                self.assertEqual(done.returncode, 2, done.stdout)
+                self.assertIn(b'jq', done.stderr)
+
+    def test_the_fallback_runs_the_six_checks_in_order_and_the_first_four_are_mandatory(self):
+        lines = [line.strip() for line in self.settings_commands()[0].splitlines() if line.strip().startswith('run ')]
+        names = [line.split('"$HOME/.claude/')[1].split('"')[0] for line in lines]
+        self.assertEqual(names, ['check-attribution.sh', 'check-machine-guards.sh', 'check-gpg-clearsign.pl',
+                                 'check-gpg-cache.sh', 'check-gh-body.py', 'judge-command.sh'])
+        self.assertEqual([line.endswith(' must') for line in lines], [True] * 4 + [False] * 2)
+
+    def test_a_number_python_refuses_and_jq_reads_does_not_let_a_refusal_pass(self):
+        self.install(self.new_tree(), entry_link=True)
+        raw = ('{"n":' + '1' * 4301 + ',"tool_input":{"command":"git config --global user.signingkey X"}}').encode()
+        env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
+        done = subprocess.run([BASH, '-c', self.settings_commands()[0]], input=raw, capture_output=True, env=env, timeout=60)
+        self.assertIn(b'deny', done.stdout)
+
     def test_the_two_hook_commands_are_the_same(self):
         self.assertEqual(len(set(self.settings_commands())), 1)
 

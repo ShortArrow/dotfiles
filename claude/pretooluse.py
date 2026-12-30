@@ -546,23 +546,28 @@ CHECKS = {
 }
 
 
-RAN = 'pretooluse-ran'  # first line of the output: a caller that does not see it knows the entry did not run
+RAN = 'pretooluse-ran'  # first line of the output: a caller that does not see it knows the entry did not finish
 
 
 def main(argv):
-    sys.stdout.buffer.write((RAN + '\n').encode('ascii'))
+    """Run the checks; print RAN and then the first refusal, if any. Print nothing and return 1 when
+    the input cannot be read here, so the caller falls back to the old checks (jq reads some input,
+    such as a huge integer, that Python refuses)."""
     names = list(CHECKS)
     if argv[:1] == ['--only']:
         names = [n for n in (argv[1] if len(argv) > 1 else '').split(',') if n in CHECKS]
+        if not names:
+            return 1
     # What jq does with the input: a byte order mark and invalid bytes do not stop it, and it
     # reads the first document and ignores what follows.
     text = sys.stdin.buffer.read().decode('utf-8', 'replace').lstrip('\ufeff \t\r\n')
     try:
         payload, _ = json.JSONDecoder().raw_decode(text)
     except ValueError:
-        return 0
+        return 1
     if not isinstance(payload, dict):
-        return 0
+        return 1
+    verdict = None
     for name in names:
         try:
             out = CHECKS[name](payload)
@@ -574,8 +579,11 @@ def main(argv):
                        f'passing unchecked. Way out: the user types `! dotfm add claude --apply` after restoring '
                        f'claude/pretooluse.py, or restores ~/.claude/settings.json from the backup setup.ps1 made.')
         if out:
-            sys.stdout.buffer.write((json.dumps(out, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))
+            verdict = out
             break
+    sys.stdout.buffer.write((RAN + '\n').encode('ascii'))
+    if verdict:
+        sys.stdout.buffer.write((json.dumps(verdict, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))
     return 0
 
 
