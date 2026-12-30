@@ -474,6 +474,36 @@ class Equivalence(unittest.TestCase):
         self.assertEqual(os.path.normcase(os.path.normpath(pretooluse.windows_path('/tmp'))),
                          os.path.normcase(os.path.normpath(said)))
 
+    def test_cygpath_gets_names_with_quotes_braces_and_non_ascii_as_they_are(self):
+        if os.name != 'nt':
+            self.skipTest('Git for Windows paths only')
+        for name in ("it's", 'a{b,c}', 'x[id]', '日本語', 'ideo\u3000'):
+            with self.subTest(name=name):
+                self.assertEqual(os.path.normcase(pretooluse.windows_path('/c/work/' + name)),
+                                 os.path.normcase('C:\\work\\' + name))
+        self.assertEqual(os.path.normcase(pretooluse.windows_path('/c/work/x\0')), os.path.normcase('C:\\work\\x'))
+
+    def test_a_cygpath_that_hangs_is_cut_off_at_the_step_limit_not_when_it_ends(self):
+        if os.name != 'nt':
+            self.skipTest('Git for Windows paths only')
+        import time
+        real_run = subprocess.run
+        def hanging(argv, **kwargs):
+            return real_run([argv[0], '-c', 'sleep 8'], **{k: v for k, v in kwargs.items() if k != 'env'}) \
+                if 'cygpath' in ' '.join(argv) else real_run(argv, **kwargs)
+        pretooluse.STARTED, pretooluse.BUDGET = time.monotonic(), 1
+        subprocess.run = hanging
+        try:
+            started = time.monotonic()
+            self.assertEqual(pretooluse.windows_path('/tmp/x'), '/tmp/x')
+            self.assertLess(time.monotonic() - started, 4)
+        finally:
+            subprocess.run = real_run
+            pretooluse.BUDGET = 10 ** 6
+
+    def test_a_nul_in_a_windows_style_cwd_is_dropped_as_bash_drops_it(self):
+        self.assertEqual(pretooluse.windows_path('C:\\work\0\n'), 'C:\\work')
+
     def run_main_with(self, checks):
         """Runs main() with the given checks in place of the real ones; returns the stdout text."""
         import io

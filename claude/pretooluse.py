@@ -226,7 +226,7 @@ class Skipped(Exception):
 
 def windows_path(path):
     """A Git-for-Windows path (/c/work, /tmp/x) as Windows Python needs it (C:/work); other paths as they are."""
-    path = path.rstrip('\n')  # the old scripts read it with $(...), which drops trailing newlines
+    path = path.replace('\0', '').rstrip('\n')  # bash drops a NUL, and $(...) drops trailing newlines
     if os.name != 'nt':
         return path
     if path.startswith('/') and not path.startswith('//'):  # Git Bash's own view of it: /tmp is not <this drive>:\\tmp
@@ -240,15 +240,20 @@ def windows_path(path):
 
 
 def cygpath(path):
-    """What git's own cygpath says Windows calls a POSIX-style path (/tmp/x, /proc/cygdrive/c/x); None if it cannot."""
+    """What git's own cygpath says Windows calls a POSIX-style path (/tmp/x, /proc/cygdrive/c/x); None if it cannot.
+
+    The path travels in the environment and bash expands it, so quotes, braces and a Japanese name reach
+    cygpath as they are; the answer is read as UTF-8 whatever the locale.
+    """
+    import tempfile
     try:
-        shell = Path(shell_path()).resolve()
-        tool = next((c for c in (shell.parent.parent / 'usr' / 'bin' / 'cygpath.exe', shell.parent / 'cygpath.exe') if c.is_file()), None)
-        if tool is None:
-            return None
-        done = subprocess.run([str(tool), '-w', path], capture_output=True, text=True, timeout=time_left())
-        return done.stdout.strip() or None if done.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError):
+        with tempfile.TemporaryFile() as out:  # a file, not a pipe: a grandchild holding a pipe outlives a kill
+            done = subprocess.run([shell_path(), '-c', 'cygpath -C UTF8 -w -- "$PT_PATH"'], stdout=out, stderr=subprocess.DEVNULL,
+                                  stdin=subprocess.DEVNULL, timeout=time_left(), env={**os.environ, 'PT_PATH': path, 'LC_ALL': 'C.UTF-8'})
+            out.seek(0)
+            answer = out.read().decode('utf-8', 'replace').rstrip('\r\n') if done.returncode == 0 else ''
+        return answer or None
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
 
