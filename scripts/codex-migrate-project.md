@@ -5,7 +5,7 @@ Use this script after moving or renaming a folder whose sessions are recorded by
 # Steps
 
 1. Close Codex and the desktop app, including any background Codex server.
-2. Make sure the new folder exists. The old folder must no longer exist, except that on Windows the old and new names may be the same folder differing only in letter case. On Windows, the script checks that the new folder's spelling matches Windows' spelling only when the resolved path differs from the given path in letter case alone. A mismatch is refused with exit code 2. A path given through a junction, a subst drive, or an 8.3 short name is not checked for spelling. The check ignores case in the drive letter, server, and share.
+2. Make sure the new folder exists. The old folder must no longer exist, except that on Windows the old and new names may be the same folder differing only in letter case. On Windows, the script walks the new path from the root, listing each parent folder. It refuses with exit code 2, naming the spelling on disk, when a folder name differs from the listed name in letter case. The drive letter, server, and share are not checked. A name that the parent's listing does not hold, such as a short 8.3 alias, is passed over and the names below it are still checked. A junction or subst target is not followed beyond what its parent lists. A folder that cannot be listed ends the walk without a refusal.
 3. Run the script with the old and new folder paths. It performs a dry run by default. A drive root supplied as NEW keeps its separator, such as `X:\`.
 4. Review the dry-run output. When no session can move, it prints the archived count when that count is above 0, then `nothing to move`, and stops. Otherwise, it prints the number of sessions that would move, the archived count when that count is above 0, a note naming running Codex processes with their ids when any are found, and the items that are not moved. It does not report session ids or paths.
 5. Run it again with `--apply` to make the changes.
@@ -26,7 +26,7 @@ The desktop app's project list and catalog are not changed. Codex may ask you to
 
 # Exit status
 
-Exit code 0 means nothing was refused or failed: the command was a dry run, an applied move succeeded, nothing needed moving, Codex reported an error for a session but the state database shows the new path, or a rollout was missing from the backup. In the latter cases, a `note:` line or warning is printed; exit code 0 does not mean that no message was printed. Exit code 1 means something failed. Exit code 2 means the operation was refused or argparse reported an argument error. Refusals include an unrecognized or timed-out Codex command, a malformed `--codex` value, and a mismatch between the new folder's spelling and what Windows reports.
+Exit code 0 means nothing was refused or failed: the command was a dry run, an applied move succeeded, nothing needed moving, Codex reported an error for a session but the state database shows the new path, or a rollout was missing from the backup. In the latter cases, a `note:` line or warning is printed; exit code 0 does not mean that no message was printed. Exit code 1 means something failed. Exit code 2 means the operation was refused or argparse reported an argument error. Refusals include an unrecognized or timed-out Codex command, a malformed `--codex` value, and a mismatch between a folder name and the name held by its parent folder's listing.
 
 # Undoing it
 

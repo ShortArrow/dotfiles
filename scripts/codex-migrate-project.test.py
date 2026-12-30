@@ -519,10 +519,37 @@ class Applying(Fixture):
         self.assertEqual(tool.remap('C:\\old', 'C:\\old', 'X:\\'), 'X:\\')
         self.assertEqual(tool.remap('/w', '/w', '/'), '/')
 
-    def test_the_spelling_check_looks_below_the_drive_letter_and_the_share(self):
-        self.assertEqual(tool._below_root('c:\\Work\\X'), tool._below_root('C:\\Work\\X'))
-        self.assertEqual(tool._below_root('\\\\SRV\\Sh\\Work\\X'), tool._below_root('\\\\srv\\sh\\Work\\X'))
-        self.assertNotEqual(tool._below_root('c:\\work\\X'), tool._below_root('C:\\Work\\X'))
+    def test_the_spelling_on_disk_is_read_from_the_listing_of_each_parent(self):
+        if os.name != 'nt':
+            self.skipTest('Windows folds the case of names')
+        base = Path(tempfile.mkdtemp())
+        try:
+            (base / 'Real' / 'Sub').mkdir(parents=True)
+            spelled = tool._as_spelled_on_disk(str(base / 'REAL' / 'sub'))
+            self.assertEqual(spelled, str(base / 'Real' / 'Sub'))
+            self.assertIsNone(tool._as_spelled_on_disk(str(base / 'Real' / 'Sub')))
+            self.assertIsNone(tool._as_spelled_on_disk(str(base / 'Real' / 'missing')))
+            lower_drive = str(base)[0].lower() + str(base)[1:]  # only the drive letter's case differs
+            self.assertIsNone(tool._as_spelled_on_disk(lower_drive + '\\Real'))
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+
+    def test_a_short_alias_in_the_path_does_not_hide_a_misspelt_name_below_it(self):
+        if os.name != 'nt':
+            self.skipTest('Windows folds the case of names')
+        base = Path(tempfile.mkdtemp())
+        try:
+            (base / 'Real').mkdir()
+            alias = str(base.parent / 'ALIAS~1')  # a name the parent's listing does not hold
+            real_listdir = os.listdir
+            os.listdir = lambda path: real_listdir(base if str(path) == alias else path)
+            try:
+                spelled = tool._as_spelled_on_disk(alias + '\\REAL')
+            finally:
+                os.listdir = real_listdir
+            self.assertEqual(spelled, alias + '\\Real')
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
 
     def test_the_help_text_keeps_its_line_breaks_so_its_example_stays_whole(self):
         out = io.StringIO()

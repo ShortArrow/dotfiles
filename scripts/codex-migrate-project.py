@@ -5,7 +5,7 @@ Run the script with the old and new folder paths. It performs a dry run by defau
 
 The script asks Codex itself, through `codex app-server` and `thread/resume` with the new working directory, to record each new path. It does not edit session files. Codex keeps the working directory in several places and addresses rollout files by byte offset.
 
-It refuses setup when it cannot obtain the list of running programs, the Codex version is not exactly `0.180.0`, the new folder is missing, the old folder still exists unless both names identify the same folder differing only in letter case on Windows, the state database cannot be read, the new folder's spelling does not match what Windows reports, Codex cannot be run, the Codex version check times out, or `--codex` is malformed. On Windows, it checks the spelling against the path Windows reports only when the resolved path differs from the given path in letter case alone. A path given through a junction, a subst drive, or an 8.3 short name is not checked for spelling. The check ignores case in the drive letter, server, and share. These refusals also apply to dry runs. With `--apply`, it additionally refuses when Codex or the desktop app is running, including a background server with no window, or when a backup cannot be made because of a file-system error. The running-program check matches only `codex`, `codex.exe`, and `chatgpt.exe` in the Windows and Linux listings; a macOS desktop app may not be recognised. If backup creation fails, the script tries to remove the unfinished backup folder. If it cannot remove it, it prints a warning naming the folder and leaves it in place; the `migrate-backups` parent then is not empty. A folder whose existence cannot be determined is treated as still there and warned about. Unexpected errors in the script's own work end with exit code 1 and an `error:` line. Sessions that did not move are listed on `failed:` lines. Ctrl+C is not handled specially.
+It refuses setup when it cannot obtain the list of running programs, the Codex version is not exactly `0.180.0`, the new folder is missing, the old folder still exists unless both names identify the same folder differing only in letter case on Windows, the state database cannot be read, the new folder's spelling does not match a name held by a parent folder's listing, Codex cannot be run, the Codex version check times out, or `--codex` is malformed. On Windows, it walks the new path from the root, listing each parent folder. It refuses with exit code 2, naming the spelling on disk, when a folder name differs from the listed name in letter case. The drive letter, server, and share are not checked. A name that the parent's listing does not hold, such as a short 8.3 alias, is passed over and the names below it are still checked. A junction or subst target is not followed beyond what its parent lists. A folder that cannot be listed ends the walk without a refusal. These refusals also apply to dry runs. With `--apply`, it additionally refuses when Codex or the desktop app is running, including a background server with no window, or when a backup cannot be made because of a file-system error. The running-program check matches only `codex`, `codex.exe`, and `chatgpt.exe` in the Windows and Linux listings; a macOS desktop app may not be recognised. If backup creation fails, the script tries to remove the unfinished backup folder. If it cannot remove it, it prints a warning naming the folder and leaves it in place; the `migrate-backups` parent then is not empty. A folder whose existence cannot be determined is treated as still there and warned about. Unexpected errors in the script's own work end with exit code 1 and an `error:` line. Sessions that did not move are listed on `failed:` lines. Ctrl+C is not handled specially.
 
 When the Codex program started for the version check exceeds its time limit, the script stops waiting and tries to stop it and what it started. On Windows, a program that already exited while a child of it is still running may leave that child running.
 
@@ -300,11 +300,28 @@ class AppServer:
         kill_tree(self.process)
 
 
-def _below_root(path):
-    """The part of a Windows path after the drive letter, or after the server and share."""
-    key = _key(path)
-    parts = key.split('/')
-    return '/'.join(parts[4:] if key.startswith('//') else parts[1:])
+def _as_spelled_on_disk(path):
+    """The path with each folder name below the root spelled as its parent lists it, or None when the
+    given spelling is already right. A part the listing does not hold (a short 8.3 alias) is passed through."""
+    drive, rest = os.path.splitdrive(path)
+    parts = [part for part in rest.replace('/', '\\').split('\\') if part]
+    current, changed = drive + '\\', False
+    for part in parts:
+        try:
+            names = os.listdir(current)
+        except OSError:
+            return None
+        if part in names:
+            current = os.path.join(current, part)
+            continue
+        same = [name for name in names if name.lower() == part.lower()]
+        if not same:  # a name the listing does not hold, such as a short 8.3 alias: go on below it
+            current = os.path.join(current, part)
+            continue
+        if len(same) != 1:
+            return None
+        current, changed = os.path.join(current, same[0]), True
+    return current if changed else None
 
 
 def same_folder(a, b, exact=False):
@@ -351,8 +368,8 @@ def _main(argv, list_processes=None):
         return refuse(f'the new folder does not exist: {new}')
     case_only = (_folds_case(old) and _key(old).lower() == _key(new).lower() and _key(old) != _key(new)
                  and Path(old).exists() and os.path.samefile(old, new))  # one folder, renamed in case
-    shown = os.path.realpath(new)
-    if _folds_case(new) and _key(shown).lower() == _key(new).lower() and _below_root(shown) != _below_root(new):
+    shown = _as_spelled_on_disk(new) if _folds_case(new) else None
+    if shown is not None:
         return refuse(f'spell the new folder as it is on disk, because Codex stores the spelling it is given: {shown}')
     if Path(old).exists() and not case_only:
         return refuse(f'the old folder still exists, so it has not been moved: {old}')
