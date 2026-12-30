@@ -314,6 +314,13 @@ def git_config(name, cwd):
     return text.rstrip('\n') if done.returncode == 0 else None
 
 
+NOT_FOUND = 127  # what run_quiet says when the program is not in an absolute PATH folder
+NOT_FOUND_REASON = ('{program} is not in any absolute PATH folder, so the signing key cannot be checked and this signed '
+                    'operation is refused instead of passed. A program found only through a relative PATH entry or '
+                    'the working folder is not run. Ask the user to run the command with the leading ! in the prompt, '
+                    'which skips this check, or to put {program} in an absolute PATH folder.')
+
+
 def check_gpg_cache(payload):
     command = command_of(payload)
     if not any_line(SIGNED_OPERATION, command):
@@ -322,7 +329,10 @@ def check_gpg_cache(payload):
         return None
     cwd = windows_path(str(payload.get('cwd') or ''))
     cwd = cwd if cwd and os.path.isdir(cwd) else None
-    if run_quiet(['git', 'rev-parse', '--is-inside-work-tree'], cwd) != 0:
+    inside = run_quiet(['git', 'rev-parse', '--is-inside-work-tree'], cwd)
+    if inside == NOT_FOUND:
+        return deny(NOT_FOUND_REASON.format(program='git'))
+    if inside != 0:
         return None
     if git_config('commit.gpgsign', cwd) != 'true':
         return None
@@ -333,7 +343,10 @@ def check_gpg_cache(payload):
     if not key:
         return None
     gpg = git_config('gpg.program', cwd) or 'gpg'
-    if run_quiet([gpg, '--batch', '--with-colons', '-K', key], cwd, through_bash=True) != 0:
+    known = run_quiet([gpg, '--batch', '--with-colons', '-K', key], cwd, through_bash=True)
+    if known == NOT_FOUND:
+        return deny(NOT_FOUND_REASON.format(program=gpg))
+    if known != 0:
         return None
     if run_quiet([gpg, '--batch', '--pinentry-mode', 'error', '--local-user', key, '--clearsign'],
                  cwd, stdin=b'test\n', through_bash=True) == 0:
@@ -356,8 +369,9 @@ CLEARSIGN_REASON = ('署名のパスフレーズは ! git unlock でユーザー
 SEGMENT_BREAKS = ';&|(){}\n'
 LEAD_SIGIL = re.compile(f'^[{SPACE}]*[&.!][{SPACE}]+')
 LEAD_TOKEN = re.compile(f'^[{SPACE}]*("[^"]*"|\'[^\']*\'|[^{SPACE}]+)')
-CMD_FLAG = re.compile(f'^[{SPACE}]*/[ck][{SPACE}]+', re.I | re.A)
-CLEARSIGN_FLAG = re.compile(f'[{SPACE}]--clear-?sign(?=[{SPACE}]|$)', re.I | re.A)
+# No re.A: Perl's /i folds the long s and the Kelvin sign to s and k, and so must these.
+CMD_FLAG = re.compile(f'^[{SPACE}]*/[ck][{SPACE}]+', re.I)
+CLEARSIGN_FLAG = re.compile(f'[{SPACE}]--clear-?sign(?=[{SPACE}]|$)', re.I)
 GPG_NAME = re.compile('gpg2?$')
 GPG_VARIABLE = re.compile('\\$\\{?gpg\\}?$')
 GPG_PROGRAM = re.compile(f'\\$\\(git[{SPACE}]+config\\b.*\\bgpg\\.program\\)$')

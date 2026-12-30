@@ -196,6 +196,14 @@ class Lookups(unittest.TestCase):
         os.environ['PATH'] = os.pathsep.join([str(folder), self.saved])
         self.assertEqual(pretooluse.run_quiet(['my-gpg', '--batch'], through_bash=True), 3)  # the stub's own exit status
 
+    def test_a_signed_commit_is_refused_when_git_is_found_only_through_a_relative_path_entry(self):
+        self.put(self.base, 'git')
+        os.chdir(self.base)
+        os.environ['PATH'] = '.' + os.pathsep + str(self.base / 'missing')
+        verdict = pretooluse.check_gpg_cache({'tool_input': {'command': 'git commit -m x'}, 'cwd': str(self.base)})
+        self.assertIn('"permissionDecision":"deny"', json.dumps(verdict, separators=(',', ':')))
+        self.assertIn('absolute PATH folder', json.dumps(verdict))
+
     def test_a_bare_gpg_program_name_found_only_in_the_working_folder_is_not_run(self):
         self.put(self.base, 'my-gpg')
         os.chdir(self.base)

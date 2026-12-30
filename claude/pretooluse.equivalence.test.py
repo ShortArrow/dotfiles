@@ -59,6 +59,11 @@ EXTRA = [
     # machine guards: launch verbs, quoting, case, several lines
     'Start-Process "C:\\Program Files\\Bitwarden\\Bitwarden.exe"',
     'START-PROCESS -FilePath zebar',
+    '\u017ftart-process zebar',  # long s: GNU grep -i folds it to s in a UTF-8 locale
+    'Invo\u212ae-Item glazewm',  # Kelvin sign folds to k
+    'start-process code-in\u017fiders',
+    'git config --global commit.gpg\u017fign true',
+    'git config --global user.\u017figning\u212aey ABC',
     'cd x; start glazewm',
     'echo hi\nstart glazewm',
     'echo "start glazewm"',
@@ -87,6 +92,8 @@ EXTRA = [
     'exec gpg --clearsign x',
     'cmd /c gpg --clearsign x',
     'cmd /k gpg --clearsign x',
+    'gpg --clear\u017fign x',  # long s: Perl's /i folds it to s
+    'cmd /\u212a gpg --clearsign x',  # Kelvin sign folds to k
     'cmd /c "gpg --clearsign x"',
     'echo "gpg --clearsign"',
     'echo gpg --clearsign',
