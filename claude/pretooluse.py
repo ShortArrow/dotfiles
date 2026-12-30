@@ -217,6 +217,11 @@ def launch(argv, **kwargs):
 BUDGET = 25  # seconds for everything the process starts; the hook's own limit is 30 (settings.sample.json)
 STARTED = time.monotonic()
 STEP_LIMIT = 8  # seconds for one git or gpg call, so one hung step leaves time for the checks after it
+# Seconds one check may take altogether; a check not listed may use what is left of BUDGET. The shares
+# of the two that start processes before the last one, with the slack of the last, stay inside BUDGET.
+CHECK_SHARE = {'gpg-cache': 12, 'gh-body': 8}
+DEADLINE = None  # time.monotonic() value the running check must be done by; None outside a check
+MANDATORY = ('attribution', 'machine-guards', 'gpg-clearsign', 'gpg-cache')  # checks whose lack of a verdict refuses
 MSYS_DRIVE = re.compile('^/([A-Za-z])(/.*)?$')
 
 
@@ -258,8 +263,10 @@ def cygpath(path):
 
 
 def time_left():
-    """Seconds one call may take: what is left of the budget, and never more than STEP_LIMIT."""
-    return min(max(BUDGET - (time.monotonic() - STARTED), 0.5), STEP_LIMIT)
+    """Seconds one call may take: what is left of the running check's share and of the budget, never
+    more than STEP_LIMIT."""
+    end = STARTED + BUDGET if DEADLINE is None else min(STARTED + BUDGET, DEADLINE)
+    return min(max(end - time.monotonic(), 0.5), STEP_LIMIT)
 
 
 def run_quiet(argv, cwd=None, stdin=None, through_bash=False):
@@ -429,6 +436,7 @@ def check_gh_body(payload):
     module = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
     spec.loader.exec_module(module)
+    module.VERIFY_TIMEOUT = min(module.VERIFY_TIMEOUT, time_left())  # not its own eight seconds on top of the rest
     return module.verdict(payload)
 
 
@@ -596,12 +604,25 @@ def main(argv):
     if not isinstance(payload, dict):
         return 1
     verdict = None
+    global DEADLINE
     for name in names:
+        now = time.monotonic()
+        DEADLINE = now + CHECK_SHARE[name] if name in CHECK_SHARE else None
+        if name in MANDATORY and now - STARTED >= BUDGET:  # nothing left to run it with
+            verdict = deny(f'pretooluse.py: the time for the checks ran out before the {name} check, so this command is '
+                           f'refused instead of passing unchecked. Retry it; if it repeats, ask the user to look at '
+                           f'what makes the checks slow (git, gpg).')
+            break
         try:
             out = CHECKS[name](payload)
-        except Skipped as why:  # a step that did not answer in time: no verdict from this check, the rest run
-            sys.stderr.write(f'pretooluse: the {name} check gave no verdict: {why}\n')
-            continue
+        except Skipped as why:  # a step that did not answer in time
+            if name in MANDATORY:
+                out = deny(f'pretooluse.py: the {name} check could not finish ({why}), so this command is refused '
+                           f'instead of passing unchecked. Retry it; if it repeats, ask the user to look at what '
+                           f'makes git or gpg hang.')
+            else:
+                sys.stderr.write(f'pretooluse: the {name} check gave no verdict: {why}\n')
+                continue
         except Exception as error:  # a check that is broken refuses: a guard must not fail open
             out = deny(f'pretooluse.py: the {name} check failed ({error!r}), so this command is refused instead of '
                        f'passing unchecked. Way out: the user types `! dotfm add claude --apply` after restoring '
@@ -609,6 +630,7 @@ def main(argv):
         if out:
             verdict = out
             break
+    DEADLINE = None
     sys.stdout.buffer.write((RAN + '\n').encode('ascii'))
     if verdict:
         sys.stdout.buffer.write((json.dumps(verdict, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))

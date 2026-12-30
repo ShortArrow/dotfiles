@@ -1,0 +1,238 @@
+"""The time the entry may take is bounded per check, a mandatory check that cannot finish refuses,
+a failing entry is noticed, and the lookups of git, gpg, curl and bash stay in absolute PATH folders.
+
+Run: python claude/pretooluse.deadlines.test.py
+"""
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location('pretooluse', HERE / 'pretooluse.py')
+pretooluse = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pretooluse)
+
+SHIPPED = {name: getattr(pretooluse, name) for name in ('BUDGET', 'STARTED', 'CHECK_SHARE', 'DEADLINE')}
+
+
+class Deadlines(unittest.TestCase):
+    def tearDown(self):
+        for name, value in SHIPPED.items():
+            setattr(pretooluse, name, value)
+
+    def run_main(self, checks, text=b'{"tool_input":{"command":"x"}}'):
+        real = pretooluse.CHECKS, sys.stdin, sys.stdout
+        out = io.BytesIO()
+
+        class Out:
+            buffer = out
+
+            def write(self, text):
+                pass
+
+            def flush(self):
+                pass
+        sys.stdin = type('In', (), {'buffer': io.BytesIO(text)})()
+        sys.stdout = Out()
+        pretooluse.CHECKS = checks
+        try:
+            pretooluse.main([])
+        finally:
+            pretooluse.CHECKS, sys.stdin, sys.stdout = real
+        return out.getvalue().decode('utf-8')
+
+    def quiet(self, name):
+        return lambda payload: None
+
+    def test_the_shares_leave_the_last_check_some_of_the_budget(self):
+        shares = pretooluse.CHECK_SHARE
+        self.assertTrue(set(shares) <= set(pretooluse.CHECKS))
+        self.assertLessEqual(sum(shares.values()), pretooluse.BUDGET - 3)
+
+    def test_a_check_gets_its_share_and_not_the_whole_budget(self):
+        seen = {}
+
+        def watching(name):
+            def check(payload):
+                seen[name] = pretooluse.time_left()
+            return check
+        pretooluse.CHECK_SHARE = {'gpg-cache': 3, 'gh-body': 2}
+        pretooluse.STEP_LIMIT, saved = 100, pretooluse.STEP_LIMIT
+        try:
+            pretooluse.STARTED = time.monotonic()
+            self.run_main({name: watching(name) for name in pretooluse.CHECKS})
+        finally:
+            pretooluse.STEP_LIMIT = saved
+        self.assertLessEqual(seen['gpg-cache'], 3)
+        self.assertLessEqual(seen['gh-body'], 2)
+        self.assertGreater(seen['judge'], 10)  # a check with no share may use what is left
+
+    def test_the_body_check_is_given_what_is_left_not_its_own_eight_seconds(self):
+        folder = Path(tempfile.mkdtemp())
+        stub = folder / 'check-gh-body.py'
+        stub.write_text('VERIFY_TIMEOUT = 8\ndef verdict(payload):\n    return {"seen": VERIFY_TIMEOUT}\n', encoding='utf-8')
+        real_here, real_time_left = pretooluse.HERE, pretooluse.time_left
+        pretooluse.HERE = folder
+        pretooluse.time_left = lambda: 1.5
+        try:
+            self.assertEqual(pretooluse.check_gh_body({'tool_input': {'command': 'gh pr create'}}), {'seen': 1.5})
+        finally:
+            pretooluse.HERE, pretooluse.time_left = real_here, real_time_left
+
+    def test_a_mandatory_check_that_cannot_finish_refuses(self):
+        def hung(payload):
+            raise pretooluse.Skipped('git did not answer in time')
+        for name in pretooluse.MANDATORY:
+            with self.subTest(check=name):
+                checks = {n: (hung if n == name else self.quiet(n)) for n in pretooluse.CHECKS}
+                out = self.run_main(checks)
+                self.assertTrue(out.startswith('pretooluse-ran\n'))
+                self.assertIn('"permissionDecision":"deny"', out)
+                self.assertIn(name, out)
+
+    def test_an_optional_check_that_cannot_finish_gives_no_verdict(self):
+        def hung(payload):
+            raise pretooluse.Skipped('slow')
+        for name in ('gh-body', 'judge'):
+            with self.subTest(check=name):
+                checks = {n: (hung if n == name else self.quiet(n)) for n in pretooluse.CHECKS}
+                self.assertEqual(self.run_main(checks), 'pretooluse-ran\n')
+
+    def test_when_the_budget_is_spent_before_a_mandatory_check_it_refuses_without_running_it(self):
+        ran = []
+
+        def recorder(name):
+            def check(payload):
+                ran.append(name)
+            return check
+        pretooluse.BUDGET = 0
+        out = self.run_main({n: recorder(n) for n in pretooluse.CHECKS})
+        self.assertEqual(ran, [])
+        self.assertIn('"permissionDecision":"deny"', out)
+        self.assertIn('attribution', out)
+
+    def test_the_slowest_possible_run_stays_inside_the_hook_limit(self):
+        limit = json.loads((HERE / 'settings.sample.json').read_text(encoding='utf-8'))['hooks']['PreToolUse'][0]['hooks'][0]['timeout']
+        slowest = pretooluse.BUDGET + len(pretooluse.CHECKS) * 0.5  # each call keeps half a second at least
+        self.assertLess(slowest, limit)
+
+
+class Lookups(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp())
+        self.saved = os.environ['PATH']
+        self.saved_cwd = os.getcwd()
+
+    def tearDown(self):
+        os.environ['PATH'] = self.saved
+        os.chdir(self.saved_cwd)
+
+    def put(self, folder, name, text='#!/bin/sh\nexit 3\n'):
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
+        path.write_text(text, encoding='utf-8')
+        path.chmod(0o755)
+        return path
+
+    def test_a_program_is_looked_up_in_absolute_path_folders_in_path_order(self):
+        first, second = self.base / 'first', self.base / 'second'
+        wanted = self.put(first, 'tool')
+        self.put(second, 'tool')
+        os.environ['PATH'] = os.pathsep.join([str(first), str(second)])
+        self.assertEqual(Path(pretooluse.find_command('tool')), wanted)
+
+    def test_the_working_folder_and_a_relative_path_folder_are_never_searched(self):
+        self.put(self.base / 'bin', 'tool')
+        os.chdir(self.base)
+        for relative in ('bin', '.', ''):
+            with self.subTest(path=relative):
+                os.environ['PATH'] = relative
+                self.assertIsNone(pretooluse.find_command('tool'))
+
+    def test_a_repository_cannot_supply_git_gpg_or_curl(self):
+        os.chdir(self.base)
+        os.environ['PATH'] = '.' + os.pathsep + str(self.base / 'missing')
+        for name in ('git', 'gpg', 'curl'):
+            self.put(self.base, name)
+            with self.subTest(program=name):
+                with self.assertRaises(FileNotFoundError):
+                    pretooluse.launch([name, '--version'])
+
+    def test_bash_is_found_in_an_absolute_path_folder_when_git_ships_none(self):
+        folder = self.base / 'tools'
+        bash = self.put(folder, 'bash')
+        os.environ['PATH'] = str(folder)  # no git here, so no bash of git's
+        self.assertEqual(Path(pretooluse.shell_path()), bash)
+
+    def test_no_bash_on_path_is_an_error_the_callers_turn_into_no_answer(self):
+        os.environ['PATH'] = str(self.base / 'nothing-here')
+        with self.assertRaises(FileNotFoundError):
+            pretooluse.shell_path()
+
+    def test_a_bare_gpg_program_name_is_looked_up_on_path_as_the_old_script_did(self):
+        folder = self.base / 'gpgs'
+        self.put(folder, 'my-gpg')
+        os.environ['PATH'] = os.pathsep.join([str(folder), self.saved])
+        self.assertEqual(pretooluse.run_quiet(['my-gpg', '--batch'], through_bash=True), 3)  # the stub's own exit status
+
+    def test_a_bare_gpg_program_name_found_only_in_the_working_folder_is_not_run(self):
+        self.put(self.base, 'my-gpg')
+        os.chdir(self.base)
+        os.environ['PATH'] = os.pathsep.join(['.', self.saved])  # bash alone would find ./my-gpg here
+        self.assertEqual(pretooluse.run_quiet(['my-gpg', '--batch'], through_bash=True), 127)
+
+
+class Notice(unittest.TestCase):
+    """A failing entry is written to a log and told once per session."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        folder = self.home / '.claude'
+        folder.mkdir()
+        (folder / 'pretooluse.py').write_text('raise SystemExit(1)\n', encoding='utf-8')
+        legacy = HERE / 'legacy-checks'
+        for name in ('check-attribution.sh', 'check-machine-guards.sh', 'check-gpg-cache.sh', 'judge-command.sh'):
+            (folder / name).write_text((legacy / name).read_text(encoding='utf-8'), encoding='utf-8', newline='\n')
+        (folder / 'check-gpg-clearsign.pl').write_text((legacy / 'check-gpg-clearsign.pl').read_text(encoding='utf-8'),
+                                                       encoding='utf-8', newline='\n')
+        (folder / 'check-gh-body.py').write_text((HERE / 'check-gh-body.py').read_text(encoding='utf-8'), encoding='utf-8', newline='\n')
+        settings = json.loads((HERE / 'settings.sample.json').read_text(encoding='utf-8'))
+        self.command = settings['hooks']['PreToolUse'][0]['hooks'][0]['command']
+        self.bash = pretooluse.shell_path()
+
+    def call(self, session):
+        text = json.dumps({'session_id': session, 'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'cwd': str(self.home)})
+        env = dict(os.environ, HOME=str(self.home), SYSTEMONE_ENDPOINT='')
+        return subprocess.run([self.bash, '-c', self.command], input=text.encode('utf-8'), env=env,
+                              capture_output=True, timeout=120)
+
+    def test_the_fallback_writes_a_line_to_the_log(self):
+        done = self.call('s1')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        log = (self.home / '.claude' / 'pretooluse-fallback.log').read_text(encoding='utf-8')
+        self.assertIn('the entry did not answer', log)
+
+    def test_the_session_is_told_once_and_only_once(self):
+        first, second = self.call('s1'), self.call('s1')
+        self.assertIn(b'systemMessage', first.stdout)
+        self.assertIn(b'pretooluse-fallback.log', first.stdout)
+        self.assertNotIn(b'systemMessage', second.stdout)
+        self.assertIn(b'systemMessage', self.call('s2').stdout)  # another session is told again
+
+    def test_a_working_entry_leaves_no_log_and_no_message(self):
+        (self.home / '.claude' / 'pretooluse.py').write_text((HERE / 'pretooluse.py').read_text(encoding='utf-8'), encoding='utf-8')
+        done = self.call('s9')
+        self.assertEqual((done.returncode, done.stdout), (0, b''), done.stderr)
+        self.assertFalse((self.home / '.claude' / 'pretooluse-fallback.log').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

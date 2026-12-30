@@ -539,7 +539,7 @@ class Equivalence(unittest.TestCase):
 
     def test_a_check_with_no_verdict_does_not_stop_the_ones_after_it(self):
         calls = []
-        checks = {n: self.recorder(calls, n, pretooluse.Skipped('slow') if n == 'gpg-cache' else None)
+        checks = {n: self.recorder(calls, n, pretooluse.Skipped('slow') if n == 'gh-body' else None)
                   for n in pretooluse.CHECKS}
         self.run_main_with(checks)
         self.assertEqual(calls, list(pretooluse.CHECKS))
