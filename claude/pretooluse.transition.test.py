@@ -92,6 +92,14 @@ class Transition(unittest.TestCase):
                 fine = self.run_command(command, FINE)
                 self.assertEqual((fine.returncode, fine.stdout.strip()), (0, b''), fine.stderr)
 
+    def path_with_broken_jq(self):
+        """PATH with a jq in front that fails, as a missing or damaged one does."""
+        stub = self.base / 'broken-jq'
+        stub.mkdir(exist_ok=True)
+        (stub / 'jq').write_text('#!/bin/sh\nexit 3\n')
+        (stub / 'jq').chmod(0o755)
+        return str(stub.as_posix()) + os.pathsep + os.environ['PATH']
+
     def settings_commands(self):
         return [hook['command'] for group in NEW_SETTINGS for hook in group['hooks']]
 
@@ -161,8 +169,7 @@ class Transition(unittest.TestCase):
 
     def test_a_missing_jq_does_not_matter_while_the_entry_can_be_found(self):
         self.install(self.new_tree(), entry_link=False)  # the settings are merged, the link is not made yet
-        path = os.pathsep.join(d for d in os.environ['PATH'].split(os.pathsep)
-                               if not any(Path(d, n).exists() for n in ('jq', 'jq.exe')))
+        path = self.path_with_broken_jq()
         fine = self.run_command(self.settings_commands()[0], FINE, path=path)
         self.assertEqual((fine.returncode, fine.stdout.strip()), (0, b''), fine.stderr)
         refused = self.run_command(self.settings_commands()[0], REFUSED, path=path)
@@ -182,8 +189,7 @@ class Transition(unittest.TestCase):
         tree = self.new_tree()
         (tree / 'pretooluse.py').write_text('def broken(:\n')  # so the old names run
         self.install(tree, entry_link=True)
-        path = os.pathsep.join(d for d in os.environ['PATH'].split(os.pathsep)
-                               if not any(Path(d, n).exists() for n in ('jq', 'jq.exe')))
+        path = self.path_with_broken_jq()
         done = self.run_command(self.settings_commands()[0], REFUSED, path=path)
         self.assertEqual(done.returncode, 2, done.stdout)
         self.assertIn(b'jq', done.stderr)
