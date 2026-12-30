@@ -1,7 +1,7 @@
 #!/bin/bash
 #
-# migrate-project.sh — move a repository's directory while preserving
-# `claude --resume` history for that project.
+# migrate-project.sh — rename one project's session-history directory after
+# the repository was moved, so `claude --resume` keeps working for it.
 #
 # Claude stores per-project session logs under
 # ~/.claude/projects/<cwd-with-slashes-as-dashes>/, and each session
@@ -10,7 +10,7 @@
 # the directory name and the in-file cwd are rewritten to the new path.
 #
 # This script rewrites both. It is dry-run by default; pass --apply to
-# make changes. The projects directory is backed up before any write.
+# make changes. That project's history directory is backed up before any write.
 #
 # Usage:
 #   migrate-project.sh <old-abs-path> <new-abs-path>            # dry-run

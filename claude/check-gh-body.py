@@ -1,7 +1,9 @@
 """PreToolUse guard: a Japanese pull request or issue body goes out only after yomiyasu.
 
 Watches `gh pr|issue create|edit|comment` at a command position, in Bash and
-PowerShell alike. A body that is at least 5% kana and kanji is Japanese, and a
+PowerShell alike. The share is measured over the command text after the body
+flag, to the end of the line, not over the body value alone. A body that is at
+least 5% kana and kanji is Japanese, and a
 Japanese body must come from `--body-file` (or `-F`), because yomiyasu checks
 a file it can hash; an inline `--body` or a heredoc piped to `--body-file -`
 is refused with that fix. An English body is none of this guard's business.

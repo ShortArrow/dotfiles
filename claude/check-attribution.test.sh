@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Exercise check-attribution.sh against the tool_input shapes the hook sees.
 #
-# The patterns are assembled from fragments rather than written out, because
-# the live hook reads this file's own command line: spelling a trailer here
-# would make the test suite unrunnable.
+# Most patterns are assembled from fragments rather than written out, so this
+# file does not itself read as attribution to a reader or a search.
 set -u
 
 script="$(dirname "$0")/check-attribution.sh"
