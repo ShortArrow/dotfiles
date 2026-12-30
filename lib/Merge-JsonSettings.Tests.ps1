@@ -169,12 +169,12 @@ Describe 'Merge-JsonSettings' {
         }
 
         It '記録が無い最初の apply は、sample に無い hook を全部残す' {
-            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'foreign') } }
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'foreign-1'; New-Entry 'Bash' 'foreign-2'; New-Entry 'Edit' 'foreign-3') } }
             $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
 
             $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{}
 
-            @($merged.hooks.PreToolUse.hooks.command) | Should -Contain 'foreign'
+            @($merged.hooks.PreToolUse.hooks.command) | Should -Be @('mine', 'foreign-1', 'foreign-2', 'foreign-3')
         }
 
         It 'hooks を持たない組が sample にあっても、残す hook だけが入る' {
@@ -185,6 +185,46 @@ Describe 'Merge-JsonSettings' {
 
             @($merged.hooks.PreToolUse[0].hooks).Count | Should -Be 1
             $merged.hooks.PreToolUse[0].hooks[0].command | Should -Be 'foreign'
+        }
+
+        It 'MATCHER-CASE: a foreign group whose matcher differs in letter case keeps its own group' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine'; New-Entry 'bash' 'foreign') } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{}
+
+            @($merged.hooks.PreToolUse).Count | Should -Be 2
+            $merged.hooks.PreToolUse[0].matcher | Should -Be 'Bash'
+            @($merged.hooks.PreToolUse[0].hooks).Count | Should -Be 1
+            $merged.hooks.PreToolUse[1].matcher | Should -Be 'bash'
+        }
+
+        It 'SAME-IDENTITY-OTHER-TIMEOUT: a hook with the sample hook identity takes the sample form, timeout included' {
+            $mine = @{ matcher = 'Bash'; hooks = @(@{ type = 'command'; command = 'mine'; timeout = 30 }) }
+            $edited = @{ matcher = 'Bash'; hooks = @(@{ type = 'command'; command = 'mine'; timeout = 5 }) }
+
+            $merged = Merge-JsonSettings -Current @{ hooks = @{ PreToolUse = @($edited) } } -Sample @{ hooks = @{ PreToolUse = @($mine) } } -AppliedHooks @{}
+
+            @($merged.hooks.PreToolUse.hooks).Count | Should -Be 1
+            $merged.hooks.PreToolUse[0].hooks[0].timeout | Should -Be 30
+        }
+
+        It 'IDENTICAL-FOREIGN: two identical foreign hooks both stay' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'foreign'; New-Entry 'Bash' 'foreign') } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{}
+
+            @($merged.hooks.PreToolUse.hooks.command | Where-Object { $_ -eq 'foreign' }).Count | Should -Be 2
+        }
+
+        It 'VARIANT-COPY: a copy of a sample hook that differs in spacing stays beside the original' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'bash  ~/.claude/x.sh') } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'bash ~/.claude/x.sh') } }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{}
+
+            @($merged.hooks.PreToolUse.hooks.command) | Should -Be @('bash ~/.claude/x.sh', 'bash  ~/.claude/x.sh')
         }
 
         It 'Current を書き換えない' {
@@ -348,6 +388,17 @@ Describe 'Update-JsonSettingsFile and the hooks record' {
 
         Commands $script:settings | Should -Be @('mine', 'foreign')
         { Get-Content -LiteralPath $script:record -Raw | ConvertFrom-Json } | Should -Not -Throw
+    }
+
+    It 'FAILED-WRITE: when the settings file cannot be written the record is not written' {
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'mine') } }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'foreign') } }
+        Set-ItemProperty -LiteralPath $script:settings -Name IsReadOnly -Value $true
+
+        { Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record } | Should -Throw
+
+        Test-Path -LiteralPath $script:record | Should -BeFalse
+        Set-ItemProperty -LiteralPath $script:settings -Name IsReadOnly -Value $false
     }
 
     It '記録の場所を渡さない呼び出しは、これまでどおり hooks をまるごと置き換え、記録を作らない' {

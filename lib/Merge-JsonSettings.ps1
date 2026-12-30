@@ -202,7 +202,7 @@ function Merge-HookEntries
 
       $fieldsOf = { param($g) $f = @{}; foreach ($n in $g.Keys) { if ($n -ne 'hooks') { $f[$n] = $g[$n] } }; ConvertTo-CanonicalJson -InputObject $f }
       $wanted = & $fieldsOf $group
-      $target = $groups | Where-Object { (& $fieldsOf $_) -eq $wanted } | Select-Object -First 1
+      $target = $groups | Where-Object { (& $fieldsOf $_) -ceq $wanted } | Select-Object -First 1  # a matcher is case-sensitive
       if ($null -eq $target)
       {
         $own = @{}
