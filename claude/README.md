@@ -81,10 +81,10 @@ shape itself. `if` takes a permission rule, and a rule naming a tool that
 does not accept one would fail by never firing — silently, which is the one
 outcome a guard may not have.
 
-A hook array the sample declares replaces the live one whole, so a hook
-added to `settings.json` by hand disappears at the next apply. A hook that
-runs a machine's own private tools is added in that machine's private
-settings.
+On apply with a hook record, hooks in `settings.json` are merged by entry: `settings.hooks.applied.json` beside `settings.json` holds the sample's hooks from the previous apply, and identity is event + matcher + command.
+A hook the sample has retired is removed, while one it never carried stays; a staying hook joins the sample's group with the same matcher after the sample's hooks, or keeps its own group after the sample's groups.
+If a command's path changes, the old hook is retired and the new one is added; on the first apply there is no record, so every hook the sample does not carry stays, including hooks older repository versions wrote, and such a hook leaves only on a later apply if it was in the record, otherwise it stays until removed by hand.
+A call without a record path still replaces the hooks whole, so only the record-aware mode preserves private settings.
 
 ## The signing key expires
 

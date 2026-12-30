@@ -99,6 +99,95 @@ Describe 'Merge-JsonSettings' {
         }
     }
 
+    Context '手で足された hook を残す' {
+        BeforeAll {
+            function New-Entry($Matcher, $Command) {
+                @{ matcher = $Matcher; hooks = @(@{ type = 'command'; command = $Command }) }
+            }
+        }
+
+        It '他のツールが足した hook は、sample の hook の後ろに残る' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine'; New-Entry 'Bash' 'foreign') } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{}
+
+            $commands = @($merged.hooks.PreToolUse | ForEach-Object { $_.hooks } | ForEach-Object { $_.command })
+            $commands | Should -Be @('mine', 'foreign')
+        }
+
+        It '同じ matcher の組に入り、別の matcher の hook は自分の組のまま残る' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine'; New-Entry 'Bash' 'foreign'; New-Entry 'Edit' 'other') } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{}
+
+            @($merged.hooks.PreToolUse).Count | Should -Be 2
+            @($merged.hooks.PreToolUse[0].hooks).Count | Should -Be 2
+            $merged.hooks.PreToolUse[1].matcher | Should -Be 'Edit'
+        }
+
+        It 'sample が持たない event の hook も残る' {
+            $current = @{ hooks = @{ Stop = @(@{ hooks = @(@{ type = 'command'; command = 'foreign-stop' }) }) } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{}
+
+            $merged.hooks.Stop[0].hooks[0].command | Should -Be 'foreign-stop'
+            $merged.hooks.PreToolUse[0].hooks[0].command | Should -Be 'mine'
+        }
+
+        It '二度かけても sample の hook は増えない' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'foreign') } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
+
+            $once = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{}
+            $twice = Merge-JsonSettings -Current $once -Sample $sample -AppliedHooks $sample.hooks
+
+            (ConvertTo-CanonicalJson -InputObject $twice) | Should -Be (ConvertTo-CanonicalJson -InputObject $once)
+        }
+
+        It '前の apply が入れて sample がもう持たない hook は消える' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'retired'; New-Entry 'Bash' 'foreign') } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
+            $applied = @{ PreToolUse = @(New-Entry 'Bash' 'retired') }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks $applied
+
+            $commands = @($merged.hooks.PreToolUse | ForEach-Object { $_.hooks } | ForEach-Object { $_.command })
+            $commands | Should -Be @('mine', 'foreign')
+        }
+
+        It 'command の道が変わった hook は、古い道が消えて新しい道が入る' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'bash ~/.claude/old.sh') } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'bash ~/.claude/new.sh') } }
+            $applied = @{ PreToolUse = @(New-Entry 'Bash' 'bash ~/.claude/old.sh') }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks $applied
+
+            @($merged.hooks.PreToolUse.hooks.command) | Should -Be @('bash ~/.claude/new.sh')
+        }
+
+        It '記録が無い最初の apply は、sample に無い hook を全部残す' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'foreign') } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{}
+
+            @($merged.hooks.PreToolUse.hooks.command) | Should -Contain 'foreign'
+        }
+
+        It 'Current を書き換えない' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'foreign') } }
+            $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
+
+            Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{} | Out-Null
+
+            @($current.hooks.PreToolUse[0].hooks).Count | Should -Be 1
+            $current.hooks.PreToolUse[0].hooks[0].command | Should -Be 'foreign'
+        }
+    }
+
     Context '変化の有無を判定できる' {
         It 'キーの並びが違うだけの二つを同じとみなす' {
             $a = @{ attribution = @{ commit = ''; pr = '' }; model = 'opus' }
@@ -191,5 +280,62 @@ Describe 'Convert-SettingsLinkToFile' {
         Convert-SettingsLinkToFile -Path $settings -FallbackContent '{"fallback":true}' | Should -Be 'noop'
 
         Test-Path -LiteralPath $settings | Should -BeFalse
+    }
+}
+
+Describe 'Update-JsonSettingsFile and the hooks record' {
+    BeforeAll {
+        function Write-DotfileOk { param($Message) }
+        function Write-DotfileWarn { param($Message) }
+        function Write-Json($Path, $Value) { Set-Content -LiteralPath $Path -Value ($Value | ConvertTo-Json -Depth 20) -Encoding UTF8 }
+        function New-Entry($Command) { @{ matcher = 'Bash'; hooks = @(@{ type = 'command'; command = $Command }) } }
+        function Commands($Path) {
+            @((Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json).hooks.PreToolUse | ForEach-Object { $_.hooks } | ForEach-Object { $_.command })
+        }
+    }
+
+    BeforeEach {
+        $script:dir = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:dir | Out-Null
+        $script:settings = Join-Path $script:dir 'settings.json'
+        $script:sample = Join-Path $script:dir 'sample.json'
+        $script:record = Join-Path $script:dir 'settings.hooks.applied.json'
+    }
+
+    AfterEach {
+        Remove-Item -LiteralPath $script:dir -Recurse -Force
+    }
+
+    It '他のツールが足した hook は apply の後も残り、二度目の apply は何も変えない' {
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'mine') } }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'mine'; New-Entry 'foreign') } }
+
+        $first = Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record
+        $second = Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record
+
+        Commands $script:settings | Should -Be @('mine', 'foreign')
+        $second | Should -Be 'noop'
+        Test-Path -LiteralPath $script:record | Should -BeTrue
+    }
+
+    It 'sample から外れた hook は、記録があれば消え、他のツールの hook は残る' {
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'old') } }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'old'; New-Entry 'foreign') } }
+        Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record | Out-Null
+
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'new') } }
+        Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record | Out-Null
+
+        Commands $script:settings | Should -Be @('new', 'foreign')
+    }
+
+    It '記録の場所を渡さない呼び出しは、これまでどおり hooks をまるごと置き換え、記録を作らない' {
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'mine') } }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'foreign') } }
+
+        Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample | Out-Null
+
+        Commands $script:settings | Should -Be @('mine')
+        Test-Path -LiteralPath $script:record | Should -BeFalse
     }
 }
