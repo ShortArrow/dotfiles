@@ -93,7 +93,7 @@ The entry leaves a plain `SYSTEMONE_LOG=~/path` value literal only while every n
 
 Two cases are stricter than before, only while the entry itself is broken: if WSL's bash comes first on PATH, the old-checks fallback refuses every command; and if Python or jq is available only through a mise shim in a folder with an untrusted `mise.toml`, the fallback refuses every command. A session refused for every command still has the user's `!` prefix, whose commands skip hooks.
 
-A signed operation such as a commit, tag, or merge with signing on is refused when git or the gpg program cannot be found in an absolute PATH folder; the old script passed in that case. Inside the hook command Python inherits Git Bash's PATH, so this should not show in normal use, but it was not tested on a second machine.
+The entry now refuses a signed operation when git or the gpg program is not in an absolute PATH folder. This is a new refusal, stricter than the old script when the program is missing; it closes the case where the old script ran a program found through a relative PATH entry or the working folder, and the entry never runs such a program.
 
 If `git config gpg.program` is set to a full path that no longer exists, every signed commit is refused. The message names the configured path and says to correct `gpg.program` or run the command with the leading `!`, which skips this check.
 
