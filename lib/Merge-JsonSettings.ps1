@@ -212,7 +212,9 @@ function Merge-HookEntries
       }
       else
       {
-        $target['hooks'] = @(@($target['hooks']) + $kept)
+        $present = @()
+        if ($target.Contains('hooks') -and $null -ne $target['hooks']) { $present = @($target['hooks']) }
+        $target['hooks'] = @($present + $kept)
       }
     }
 
@@ -309,6 +311,30 @@ function Convert-SettingsLinkToFile
   return 'converted'
 }
 
+function Read-HooksRecord
+{
+  <#
+  .SYNOPSIS
+  The hooks the previous apply wrote, or an empty set when there is no record
+  or it is not a JSON object. An empty record keeps every hook the sample does
+  not carry, which loses nothing.
+  #>
+  param([string]$Path)
+
+  if (-not (Test-Path -LiteralPath $Path)) { return @{} }
+  try
+  {
+    $record = ConvertTo-HashtableDeep -InputObject (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -ErrorAction Stop)
+  }
+  catch
+  {
+    Write-DotfileWarn "unreadable hooks record, treated as empty: $Path"
+    return @{}
+  }
+  if ($record -isnot [System.Collections.IDictionary]) { return @{} }
+  return $record
+}
+
 function Write-HooksRecord
 {
   <#
@@ -322,7 +348,7 @@ function Write-HooksRecord
   $hooks = if ($Sample.PSObject.Properties.Name -contains 'hooks') { $Sample.hooks } else { @{} }
   $text = ConvertTo-CanonicalJson -InputObject $hooks
   $same = (Test-Path -LiteralPath $Path) -and
-          ((ConvertTo-CanonicalJson -InputObject (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)) -eq $text)
+          ((ConvertTo-CanonicalJson -InputObject (Read-HooksRecord -Path $Path)) -eq $text)
   if ($same) { return }
   $parent = Split-Path -Parent $Path
   if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
@@ -362,11 +388,7 @@ function Update-JsonSettingsFile
 
   $mergeArguments = @{ Current = $current; Sample = $sample; ProtectedKeys = $ProtectedKeys }
   if ($HooksRecordPath) {
-    $mergeArguments['AppliedHooks'] = if (Test-Path -LiteralPath $HooksRecordPath) {
-      Get-Content -LiteralPath $HooksRecordPath -Raw | ConvertFrom-Json
-    } else {
-      @{}
-    }
+    $mergeArguments['AppliedHooks'] = Read-HooksRecord -Path $HooksRecordPath
   }
   $merged = Merge-JsonSettings @mergeArguments
 
@@ -388,7 +410,7 @@ function Update-JsonSettingsFile
   if (-not (Test-Path -LiteralPath $parent)) {
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
   }
-  Set-Content -LiteralPath $SettingsPath -Value ($merged | ConvertTo-Json -Depth 20) -Encoding UTF8
+  Set-Content -LiteralPath $SettingsPath -Value ($merged | ConvertTo-Json -Depth 20) -Encoding UTF8 -ErrorAction Stop
   Write-HooksRecord -Path $HooksRecordPath -Sample $sample
   Write-DotfileOk "merged $SettingsPath"
   return 'merged'

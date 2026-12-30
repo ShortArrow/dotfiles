@@ -177,6 +177,16 @@ Describe 'Merge-JsonSettings' {
             @($merged.hooks.PreToolUse.hooks.command) | Should -Contain 'foreign'
         }
 
+        It 'hooks を持たない組が sample にあっても、残す hook だけが入る' {
+            $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'foreign') } }
+            $sample = @{ hooks = @{ PreToolUse = @(@{ matcher = 'Bash' }) } }
+
+            $merged = Merge-JsonSettings -Current $current -Sample $sample -AppliedHooks @{}
+
+            @($merged.hooks.PreToolUse[0].hooks).Count | Should -Be 1
+            $merged.hooks.PreToolUse[0].hooks[0].command | Should -Be 'foreign'
+        }
+
         It 'Current を書き換えない' {
             $current = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'foreign') } }
             $sample = @{ hooks = @{ PreToolUse = @(New-Entry 'Bash' 'mine') } }
@@ -327,6 +337,17 @@ Describe 'Update-JsonSettingsFile and the hooks record' {
         Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record | Out-Null
 
         Commands $script:settings | Should -Be @('new', 'foreign')
+    }
+
+    It '記録が壊れていても apply は止まらず、残すべき hook は残る' {
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'mine') } }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'mine'; New-Entry 'foreign') } }
+        Set-Content -LiteralPath $script:record -Value 'not json'
+
+        Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record | Out-Null
+
+        Commands $script:settings | Should -Be @('mine', 'foreign')
+        { Get-Content -LiteralPath $script:record -Raw | ConvertFrom-Json } | Should -Not -Throw
     }
 
     It '記録の場所を渡さない呼び出しは、これまでどおり hooks をまるごと置き換え、記録を作らない' {
