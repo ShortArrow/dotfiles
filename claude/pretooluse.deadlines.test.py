@@ -227,6 +227,35 @@ class Notice(unittest.TestCase):
         self.assertNotIn(b'systemMessage', second.stdout)
         self.assertIn(b'systemMessage', self.call('s2').stdout)  # another session is told again
 
+    def run_with(self, session, **extra_env):
+        text = json.dumps({'session_id': session, 'tool_name': 'Bash', 'tool_input': {'command': 'ls'}, 'cwd': str(self.home)})
+        env = dict(os.environ, HOME=str(self.home), SYSTEMONE_ENDPOINT='', **extra_env)
+        started = time.monotonic()
+        done = subprocess.run([self.bash, '-c', self.command], input=text.encode('utf-8'), env=env, capture_output=True, timeout=120)
+        return done, time.monotonic() - started
+
+    def have_timeout(self):
+        return subprocess.run([self.bash, '-c', 'timeout -k 1 5 true'], capture_output=True).returncode == 0
+
+    def test_an_entry_that_does_not_finish_in_time_refuses(self):
+        if not self.have_timeout():
+            self.skipTest('no GNU timeout here')
+        (self.home / '.claude' / 'pretooluse.py').write_text('import time\ntime.sleep(60)\n', encoding='utf-8')
+        done, took = self.run_with('s1', PT_ENTRY_LIMIT='2')
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertIn(b'did not finish in 2 s', done.stderr)
+        self.assertLess(took, 20)
+
+    def test_the_old_checks_together_cannot_pass_their_limit(self):
+        if not self.have_timeout():
+            self.skipTest('no GNU timeout here')
+        for name in ('check-attribution.sh', 'check-machine-guards.sh', 'check-gpg-cache.sh', 'judge-command.sh'):
+            (self.home / '.claude' / name).write_text('#!/usr/bin/env bash\ncat >/dev/null\nsleep 1\n', encoding='utf-8', newline='\n')
+        done, took = self.run_with('s1', PT_FALLBACK_LIMIT='2')
+        self.assertEqual(done.returncode, 2, done.stderr)  # a mandatory check was cut off or never started
+        self.assertTrue(b'ran out' in done.stderr or b'could not run' in done.stderr, done.stderr)
+        self.assertLess(took, 30)
+
     def test_a_working_entry_leaves_no_log_and_no_message(self):
         (self.home / '.claude' / 'pretooluse.py').write_text((HERE / 'pretooluse.py').read_text(encoding='utf-8'), encoding='utf-8')
         done = self.call('s9')

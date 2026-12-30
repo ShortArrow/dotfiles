@@ -521,7 +521,7 @@ def check_judge(payload):
         try:
             done = launch(['curl', '-sf', '--max-time', '1.5', '-H', 'content-type: application/json',
                            '--data-binary', '@' + request_path.replace('\\', '/'), endpoint],
-                          capture_output=True, timeout=3)
+                          capture_output=True, timeout=min(3, time_left()))
         except (OSError, subprocess.SubprocessError):
             return None
         if done.returncode != 0:
