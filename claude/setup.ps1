@@ -16,7 +16,12 @@ if (-not (Test-Path -LiteralPath $envPath)) {
 # A shared allowlist would hand every machine the rules of whichever machine
 # wrote it last, so `permissions` never travels. `autoMode` stays too: its
 # environment names the repositories and organisations this machine works on.
+# A hook that someone added to settings.json (another tool, or by hand) stays: the
+# record next to it holds the hooks of the previous apply, so a hook the sample has
+# since retired goes and one the sample never carried stays.
 Update-JsonSettingsFile `
   -SettingsPath (Join-Path $env:USERPROFILE '.claude/settings.json') `
   -SamplePath (Join-Path $PSScriptRoot 'settings.sample.json') `
-  -ProtectedKeys @('permissions', 'autoMode') | Out-Null
+  -ProtectedKeys @('permissions', 'autoMode') `
+  -HooksRecordPath (Join-Path $env:USERPROFILE '.claude/settings.hooks.applied.json') `
+  -LegacyHooksPath (Join-Path $PSScriptRoot 'settings.hooks.legacy.json') | Out-Null

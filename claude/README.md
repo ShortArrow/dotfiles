@@ -109,10 +109,15 @@ Timing measured on 2026-12-30 on the owner's Windows 11 machine with Git for Win
 
 The section above, down to the timing, was written by Codex (OpenAI, `codex exec`) from the code and the test results.
 
-A hook array the sample declares replaces the live one whole, so a hook
-added to `settings.json` by hand disappears at the next apply. A hook that
-runs a machine's own private tools is added in that machine's private
-settings.
+On apply with a hook record, hooks in `settings.json` are merged by entry: `settings.hooks.applied.json` beside `settings.json` holds the sample's hooks from the previous apply, and identity is event + matcher + command.
+
+A retired sample hook is removed, while a hook the sample never carried stays; a staying hook joins the matching sample group after its hooks, or keeps its own group after the sample's groups. A hook with the sample's identity takes the sample's form, including its timeout, while matcher comparison is case-sensitive.
+
+On the first apply, `settings.hooks.legacy.json` supplies the six hooks older repository versions wrote as the previous apply's hooks, so they are removed when the sample stops carrying them; once a record exists, the legacy list is ignored. A kept hook that only respells a sample hook in spacing, quotes or slash direction stays beside it and is named in a warning for manual removal.
+
+A call without a record path still replaces the hooks whole, so only record-aware mode preserves private settings.
+
+Two older kinds of entry are not in the legacy list and stay on a machine that still has them: `bash ~/.claude/check-remote-schtasks.sh` under the Bash and PowerShell matchers, and the earlier inline jq attribution hooks. Adding them to the list is for a later change.
 
 ## The signing key expires
 
