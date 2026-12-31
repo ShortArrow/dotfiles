@@ -366,14 +366,14 @@ function Write-NearCopyWarnings
 {
   <#
   .SYNOPSIS
-  Warn about a hook that stays beside a sample hook it only respells.
+  Warn about a hook that stays beside a sample or an old repository hook it only respells.
 
   .DESCRIPTION
   A hand-edited copy of a repository hook is not the repository's hook by
   identity, so it stays, and the original runs beside it. The warning names the
   copy so it can be removed by hand.
   #>
-  param([Parameter(Mandatory)]$Merged, [Parameter(Mandatory)]$Sample)
+  param([Parameter(Mandatory)]$Merged, [Parameter(Mandatory)]$Sample, $Legacy = @{})
 
   if ($Sample.PSObject.Properties.Name -notcontains 'hooks') { return }
   $sampleHooks = ConvertTo-HashtableDeep -InputObject $Sample.hooks
@@ -382,7 +382,8 @@ function Write-NearCopyWarnings
   foreach ($event in $mergedHooks.Keys)
   {
     $exact = Get-HookEntryKeys -Groups $(if ($sampleHooks.Contains($event)) { $sampleHooks[$event] } else { @() })
-    $shapes = @(foreach ($group in @($(if ($sampleHooks.Contains($event)) { $sampleHooks[$event] } else { @() })))
+    $shapeGroups = @($(if ($sampleHooks.Contains($event)) { $sampleHooks[$event] } else { @() })) + @($(if ($Legacy.Contains($event)) { $Legacy[$event] } else { @() }))
+    $shapes = @(foreach ($group in $shapeGroups)
     {
       foreach ($hook in @($group['hooks'])) { if ($hook.Contains('command')) { Get-HookCommandShape -Command $hook['command'] } }
     })
@@ -424,7 +425,7 @@ function Update-JsonSettingsFile
     [string[]]$ProtectedKeys = @(),
     # Where the sample's hooks are remembered between applies; when given, a hook added by hand stays.
     [string]$HooksRecordPath,
-    # Hooks that older versions of the repository wrote: read as the previous apply's when there is no record yet.
+    # Older repository hooks count as owned on every apply, even without a record.
     [string]$LegacyHooksPath
   )
 
@@ -435,17 +436,26 @@ function Update-JsonSettingsFile
     $null
   }
 
+  # The hooks older versions of the repository wrote count as the repository's on every apply, record or not:
+  # an apply made before this list existed has a record without them.
+  $legacy = if ($HooksRecordPath -and $LegacyHooksPath -and (Test-Path -LiteralPath $LegacyHooksPath)) { Read-HooksRecord -Path $LegacyHooksPath } else { @{} }
+
   $mergeArguments = @{ Current = $current; Sample = $sample; ProtectedKeys = $ProtectedKeys }
   if ($HooksRecordPath) {
-    $mergeArguments['AppliedHooks'] = if ((-not (Test-Path -LiteralPath $HooksRecordPath)) -and $LegacyHooksPath -and (Test-Path -LiteralPath $LegacyHooksPath)) {
-      Read-HooksRecord -Path $LegacyHooksPath
-    } else {
-      Read-HooksRecord -Path $HooksRecordPath
+    $applied = Read-HooksRecord -Path $HooksRecordPath
+    if ($legacy.Count -gt 0) {
+      foreach ($event in $legacy.Keys) {
+        $groups = [System.Collections.ArrayList]::new()
+        if ($applied.Contains($event)) { foreach ($group in @($applied[$event])) { [void]$groups.Add($group) } }
+        foreach ($group in @($legacy[$event])) { [void]$groups.Add($group) }
+        $applied[$event] = $groups.ToArray()
+      }
     }
+    $mergeArguments['AppliedHooks'] = $applied
   }
   $merged = Merge-JsonSettings @mergeArguments
 
-  if ($HooksRecordPath) { Write-NearCopyWarnings -Merged $merged -Sample $sample }
+  if ($HooksRecordPath) { Write-NearCopyWarnings -Merged $merged -Sample $sample -Legacy $legacy }
 
   $unchanged = ($null -ne $current) -and
                ((ConvertTo-CanonicalJson -InputObject $current) -eq

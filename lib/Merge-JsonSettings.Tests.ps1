@@ -413,16 +413,40 @@ Describe 'Update-JsonSettingsFile and the hooks record' {
         Commands $script:settings | Should -Be @('new', 'foreign')
     }
 
-    It 'LEGACY-IGNORED: with a record, the legacy list is not read and an unknown hook stays' {
+    It 'LEGACY-WITH-RECORD: after an apply that wrote a record, the old repository hooks still leave' {
         $legacy = Join-Path $script:dir 'legacy.json'
         Write-Json $legacy @{ PreToolUse = @(New-Entry 'old') }
         Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'new') } }
-        Write-Json $script:record @{ PreToolUse = @(New-Entry 'new') }
-        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'old') } }
+        Write-Json $script:record @{ PreToolUse = @(New-Entry 'old2') }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'old'; New-Entry 'old2'; New-Entry 'foreign') } }
 
         Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record -LegacyHooksPath $legacy | Out-Null
 
-        Commands $script:settings | Should -Be @('new', 'old')
+        Commands $script:settings | Should -Be @('new', 'foreign')
+    }
+
+    It 'LEGACY-RESPELT: an old repository hook respelt stays and is named in a warning' {
+        $legacy = Join-Path $script:dir 'legacy.json'
+        Write-Json $legacy @{ PreToolUse = @(New-Entry 'bash ~/.claude/old.sh') }
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'new') } }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(New-Entry 'bash  "~/.claude/old.sh"') } }
+
+        Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record -LegacyHooksPath $legacy | Out-Null
+
+        Commands $script:settings | Should -Be @('new', 'bash  "~/.claude/old.sh"')
+        @($script:warnings | Where-Object { $_ -like '*old.sh*' }).Count | Should -Be 1
+    }
+
+    It 'LEGACY-OTHER-MATCHER: an old repository hook under another matcher stays and is named in a warning' {
+        $legacy = Join-Path $script:dir 'legacy.json'
+        Write-Json $legacy @{ PreToolUse = @(New-Entry 'bash ~/.claude/old.sh') }
+        Write-Json $script:sample @{ hooks = @{ PreToolUse = @(New-Entry 'new') } }
+        Write-Json $script:settings @{ hooks = @{ PreToolUse = @(@{ matcher = 'PowerShell'; hooks = @(@{ type = 'command'; command = 'bash ~/.claude/old.sh' }) }) } }
+
+        Update-JsonSettingsFile -SettingsPath $script:settings -SamplePath $script:sample -HooksRecordPath $script:record -LegacyHooksPath $legacy | Out-Null
+
+        Commands $script:settings | Should -Be @('new', 'bash ~/.claude/old.sh')
+        @($script:warnings | Where-Object { $_ -like '*old.sh*' }).Count | Should -Be 1
     }
 
     It 'NEAR-COPY: a kept hook that differs from a sample hook only in spacing, quotes or slashes is named in a warning' {
