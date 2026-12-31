@@ -174,6 +174,15 @@ class Deadlines(unittest.TestCase):
         self.assertIn('"permissionDecision":"deny"', out)
         self.assertIn('attribution', out)
 
+    def test_a_hook_that_fails_or_times_out_blocks_the_command(self):
+        # Claude Code lets the action go ahead when a PreToolUse command hook times out or fails
+        # unless the hook says onFailure "block" (public hooks page, command hook fields).
+        settings = json.loads((HERE / 'settings.sample.json').read_text(encoding='utf-8'))
+        for group in settings['hooks']['PreToolUse']:
+            for hook in group['hooks']:
+                with self.subTest(matcher=group['matcher']):
+                    self.assertEqual(hook.get('onFailure'), 'block')
+
     def test_the_slowest_possible_run_stays_inside_the_hook_limit(self):
         limit = json.loads((HERE / 'settings.sample.json').read_text(encoding='utf-8'))['hooks']['PreToolUse'][0]['hooks'][0]['timeout']
         slowest = pretooluse.BUDGET + len(pretooluse.CHECKS) * 0.5  # each call keeps half a second at least
