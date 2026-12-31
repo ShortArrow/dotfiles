@@ -212,7 +212,7 @@ def launch(argv, **kwargs):
     return subprocess.run([program, *argv[1:]], **kwargs)
 
 
-BUDGET = 25  # seconds for everything the process starts; the hook's own limit is 30 (settings.sample.json)
+BUDGET = 25  # seconds for everything the process starts; the hook's own limit is 60 (settings.sample.json)
 STARTED = time.monotonic()
 LOG_ONLY_SECONDS = 3  # The decision model's log-only call after a refusal; it starts only if this much of BUDGET is left.
 STEP_LIMIT = 8  # seconds for one git or gpg call, so one hung step leaves time for the checks after it

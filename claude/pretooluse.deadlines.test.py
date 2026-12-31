@@ -183,6 +183,15 @@ class Deadlines(unittest.TestCase):
                 with self.subTest(matcher=group['matcher']):
                     self.assertEqual(hook.get('onFailure'), 'block')
 
+    def test_the_wrappers_own_limit_leaves_the_harness_limit_far_off(self):
+        import re
+        settings = json.loads((HERE / 'settings.sample.json').read_text(encoding='utf-8'))
+        for group in settings['hooks']['PreToolUse']:
+            for hook in group['hooks']:
+                inner = [int(n) for n in re.findall(r'PT_(?:ENTRY|FALLBACK)_LIMIT:-(\d+)', hook['command'])]
+                # a live run lost the wrapper's retry message with 3 s between its 27 s and the harness's 30 s
+                self.assertGreaterEqual(hook['timeout'] - max(inner), 30)
+
     def test_the_slowest_possible_run_stays_inside_the_hook_limit(self):
         limit = json.loads((HERE / 'settings.sample.json').read_text(encoding='utf-8'))['hooks']['PreToolUse'][0]['hooks'][0]['timeout']
         slowest = pretooluse.BUDGET + len(pretooluse.CHECKS) * 0.5  # each call keeps half a second at least
