@@ -293,8 +293,10 @@ def run_quiet(argv, cwd=None, stdin=None, through_bash=False):
                       timeout=time_left()).returncode
     except subprocess.TimeoutExpired:
         raise Skipped(f'{argv[0]} did not answer in time')
-    except (OSError, subprocess.SubprocessError):
+    except FileNotFoundError:
         return 127
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Skipped(f'{argv[0]} could not be started: {error}')
 
 
 def git_config(name, cwd):
@@ -308,8 +310,10 @@ def git_config(name, cwd):
             text = out.read().decode('utf-8', 'replace')
     except subprocess.TimeoutExpired:
         raise Skipped('git did not answer in time')
-    except (OSError, subprocess.SubprocessError):
+    except FileNotFoundError:
         return None
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Skipped(f'git could not be started: {error}')
     return text.rstrip('\n') if done.returncode == 0 else None
 
 
@@ -641,8 +645,7 @@ def main(argv):
         except Skipped as why:  # a step that did not answer in time
             if name in MANDATORY:
                 out = deny(f'pretooluse.py: the {name} check could not finish ({why}), so this command is refused '
-                           f'instead of passing unchecked. Retry it; if it repeats, ask the user to look at what '
-                           f'makes git or gpg hang.')
+                           f'instead of passing unchecked. Retry it; if it repeats, ask the user to look at why git or gpg does not start or does not answer.')
             else:
                 sys.stderr.write(f'pretooluse: the {name} check gave no verdict: {why}\n')
                 continue

@@ -276,6 +276,21 @@ class Lookups(unittest.TestCase):
         os.environ['PATH'] = os.pathsep.join(['.', self.saved])  # bash alone would find ./my-gpg here
         self.assertEqual(pretooluse.run_quiet(['my-gpg', '--batch'], through_bash=True), 127)
 
+    def test_a_program_that_fails_to_start_is_not_reported_as_missing(self):
+        real = pretooluse.launch
+
+        def refuse(argv, **kwargs):
+            raise PermissionError('denied for a moment')
+
+        pretooluse.launch = refuse
+        try:
+            with self.assertRaises(pretooluse.Skipped):
+                pretooluse.run_quiet(['git', 'rev-parse'])
+            with self.assertRaises(pretooluse.Skipped):
+                pretooluse.git_config('commit.gpgsign', None)
+        finally:
+            pretooluse.launch = real
+
 
 class Notice(unittest.TestCase):
     """A failing entry is written to a log and told once per session."""

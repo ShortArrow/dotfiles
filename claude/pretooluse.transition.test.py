@@ -192,6 +192,14 @@ class Transition(unittest.TestCase):
         done = self.run_command(self.settings_commands()[0], FINE)
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_an_empty_input_is_refused_not_passed(self):
+        self.install(self.new_tree(), entry_link=True)
+        env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
+        done = subprocess.run([BASH, '-c', self.settings_commands()[0]], input=b'', capture_output=True, env=env,
+                              timeout=60)
+        self.assertEqual(done.returncode, 2, done.stdout)
+        self.assertIn(b'Retry the same command once', done.stderr)
+
     BASH_SHIMS = ('check-attribution.sh', 'check-machine-guards.sh', 'check-gpg-cache.sh', 'judge-command.sh')
 
     def test_every_shim_falls_back_when_the_entry_finishes_badly(self):
