@@ -92,12 +92,14 @@ class Transition(unittest.TestCase):
                 fine = self.run_command(command, FINE)
                 self.assertEqual((fine.returncode, fine.stdout.strip()), (0, b''), fine.stderr)
 
-    def assert_refused(self, done):
-        """A refusal is a deny answer, or exit 2 with its reason on stderr (a step that could not run or finish,
-        as under heavy load); exit 0 with no deny is a command passed unchecked."""
-        said_deny = done.returncode == 0 and b'deny' in done.stdout
-        said_exit_2 = done.returncode == 2 and bool(done.stderr.strip())
-        self.assertTrue(said_deny or said_exit_2, f'passed unchecked: exit {done.returncode}; stdout {done.stdout!r}; stderr {done.stderr!r}')
+    def assert_refused(self, done, words, hook_command=False):
+        """The command was refused with the words of the check that was meant to refuse it. The hook command may
+        instead refuse with its own message (a step that could not run or finish, as under heavy load); the
+        message names no check, so that case shows only that something refused."""
+        if done.returncode == 0 and b'deny' in done.stdout and words in done.stdout:
+            return
+        own = hook_command and done.returncode == 2 and (b'could not run' in done.stderr or b'ran out' in done.stderr)
+        self.assertTrue(own, f'not refused by {words!r}: exit {done.returncode}; stdout {done.stdout!r}; stderr {done.stderr!r}')
 
     def path_with_broken_jq(self):
         """PATH with a jq in front that fails, as a missing or damaged one does."""
@@ -131,6 +133,15 @@ class Transition(unittest.TestCase):
     def test_new_settings_new_tree_linked(self):
         self.install(self.new_tree(), entry_link=True)
         self.assert_guard_holds(self.settings_commands())
+
+    def test_a_missing_japanese_body_script_refuses_in_the_fallback(self):
+        self.install(self.new_tree(), entry_link=False)  # the entry is absent, so the old checks run
+        (self.home / '.claude' / 'check-gh-body.py').unlink()
+        for command in self.settings_commands():
+            with self.subTest(command=command[:20]):
+                done = self.run_command(command, FINE)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertIn(b'check-gh-body.py is missing', done.stderr)
 
     def test_when_nothing_can_run_the_command_is_refused(self):
         self.install(self.new_tree(), entry_link=True)
@@ -174,8 +185,9 @@ class Transition(unittest.TestCase):
     BASH_SHIMS = ('check-attribution.sh', 'check-machine-guards.sh', 'check-gpg-cache.sh', 'judge-command.sh')
 
     def test_every_shim_falls_back_when_the_entry_finishes_badly(self):
-        triggers = (('check-attribution.sh', REFUSED), ('check-machine-guards.sh', {'tool_input': {'command': 'start zebar'}}),
-                    ('check-gpg-clearsign.pl', {'tool_input': {'command': 'gpg --clearsign'}}))
+        triggers = (('check-attribution.sh', REFUSED, b'Attribution trailer'),
+                    ('check-machine-guards.sh', {'tool_input': {'command': 'start zebar'}}, b'GUI apps must not be launched'),
+                    ('check-gpg-clearsign.pl', {'tool_input': {'command': 'gpg --clearsign'}}, b'git unlock'))
         entries = {'the marker and then a failure': 'import sys\nsys.stdout.buffer.write(b"pretooluse-ran\\n")\nsys.exit(1)\n',
                    'no marker': 'print("hello")\n', 'a longer first line': 'print("pretooluse-ranX")\n'}
         home = self.home / '.claude'
@@ -186,15 +198,15 @@ class Transition(unittest.TestCase):
             tree = self.new_tree()
             (tree / 'pretooluse.py').write_text(source, encoding='utf-8')
             self.install(tree, entry_link=True)
-            for name, payload in triggers:
+            for name, payload, words in triggers:
                 runner = 'perl' if name.endswith('.pl') else 'bash'
                 with self.subTest(entry=label, shim=name):
                     done = self.run_command(f'{runner} "{home.as_posix()}/{name}"', payload)
-                    self.assert_refused(done)
-            for name, payload in triggers:
+                    self.assert_refused(done, words)
+            for name, payload, words in triggers:
                 with self.subTest(entry=label, shim='the hook command', check=name):
                     done = self.run_command(self.settings_commands()[0], payload)
-                    self.assert_refused(done)
+                    self.assert_refused(done, words, hook_command=True)
 
     def test_every_bash_shim_refuses_when_jq_fails_and_an_old_body_would_answer(self):
         tree = self.new_tree()

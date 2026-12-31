@@ -425,7 +425,7 @@ function Update-JsonSettingsFile
     [string[]]$ProtectedKeys = @(),
     # Where the sample's hooks are remembered between applies; when given, a hook added by hand stays.
     [string]$HooksRecordPath,
-    # Hooks that older versions of the repository wrote: they count as the repository's on every apply, record or not.
+    # Older repository hooks count as owned on every apply, even without a record.
     [string]$LegacyHooksPath
   )
 

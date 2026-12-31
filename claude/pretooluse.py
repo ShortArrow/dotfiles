@@ -11,12 +11,7 @@ the hook input once and runs the checks in order, in this process:
     gh-body        a Japanese pull request body that did not go through yomiyasu
     judge          the decision model's advice (it only ever adds a question)
 
-The three that only read the command text come first; the three that start a
-process follow. The first check that refuses decides; later checks do not run, except that the decision
-model still sees a refused command, for its log line only. A check that raises refuses the command, with the
-way out in the reason; a mandatory check (attribution, machine guards, gpg-clearsign, gpg-cache) that does not
-answer in time refuses too, and the other two then give no verdict and the rest run. Silence is the
-allow verdict, as before. `--only NAME` runs one check: the old script names
+The three text-only checks run first. The first refusal decides and later checks do not run, except the decision model still sees the refused command for its log line only. A check that raises refuses; a mandatory check that does not answer in time refuses; the other two give no verdict. Silence allows. `--only NAME` runs one check: the old script names
 (check-attribution.sh and the others) are now thin calls to this with that
 flag, so their own test suites still run against this code.
 
@@ -219,7 +214,7 @@ def launch(argv, **kwargs):
 
 BUDGET = 25  # seconds for everything the process starts; the hook's own limit is 30 (settings.sample.json)
 STARTED = time.monotonic()
-LOG_ONLY_SECONDS = 3  # the decision model's log-only call after a refusal; it starts only if this much of BUDGET is left
+LOG_ONLY_SECONDS = 3  # The decision model's log-only call after a refusal; it starts only if this much of BUDGET is left.
 STEP_LIMIT = 8  # seconds for one git or gpg call, so one hung step leaves time for the checks after it
 # Seconds one check may take altogether; a check not listed may use what is left of BUDGET. The shares
 # of the two that start processes before the last one, with the slack of the last, stay inside BUDGET.
@@ -595,8 +590,8 @@ def check_judge(payload):
     return decision('ask', 'Decision model judged this command ' + ' and '.join(reasons) + '. Confirm it is intended.')
 
 
-# The checks that only read the command text come first; those that start a process
-# (git, gpg, yomiyasu, curl) follow, so a slow one cannot hold up a refusal the text alone decides.
+# The text-only checks come first; process-starting checks follow.
+# A slow process cannot delay a refusal decided from text.
 CHECKS = {
     'attribution': check_attribution,
     'machine-guards': check_machine_guards,
@@ -664,9 +659,10 @@ def main(argv):
         sys.stdout.buffer.write((json.dumps(verdict, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))
     sys.stdout.buffer.flush()
     if verdict and 'judge' in names and 'judge' not in ran and time.monotonic() - STARTED < BUDGET - LOG_ONLY_SECONDS:
-        # The six hooks ran side by side, so the decision model logged a refused command too. The refusal is
-        # already written; the answer cannot change it, a failure here must not either, and the call ends
-        # inside the budget so the caller's own limit cannot cut it short.
+        # The six hooks ran side by side, so the decision model logged a refused command too.
+        # The refusal is already written; the answer cannot change it; a failure is ignored.
+        # The call is held to LOG_ONLY_SECONDS plus the floor of time_left, about 3.5 seconds.
+        # It starts only if that much of BUDGET remains.
         DEADLINE = time.monotonic() + LOG_ONLY_SECONDS
         try:
             CHECKS['judge'](payload)
