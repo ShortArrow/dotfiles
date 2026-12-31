@@ -81,7 +81,7 @@ shape itself. `if` takes a permission rule, and a rule naming a tool that
 does not accept one would fail by never firing — silently, which is the one
 outcome a guard may not have.
 
-`pretooluse.py` is the one `PreToolUse` hook for both shells, replacing six hook processes with one process: attribution, machine guards, `gpg --clearsign`, signing-key cache, Japanese body, and the decision model (the old six ran side by side with the signing-key cache listed before `gpg --clearsign`; the two swap places, so a command that both checks refuse now shows the `gpg --clearsign` reason, and the verdict is the same); the first refusal wins. The five old shell/Perl checks remain as one-line `--only <check>` shims; `check-gh-body.py` is loaded as a module by the entry. An absent or empty entry, missing Python, missing marker, or other non-zero entry exit runs the old checks; a GNU-timeout exit 124/137 instead refuses with exit 2, runs no old checks, and logs nothing. When the old checks run, the fallback writes `~/.claude/pretooluse-fallback.log`; after they finish without an earlier refusal, it prints the once-per-session message only when jq finds a non-empty `session_id`, using a told-file containing one session ID so alternating sessions are told again.
+`pretooluse.py` is the one `PreToolUse` hook for both shells, replacing six hook processes with one process: attribution, machine guards, `gpg --clearsign`, signing-key cache, Japanese body, and the decision model (the old six ran side by side with the signing-key cache listed before `gpg --clearsign`; the two swap places, so a command that both checks refuse now shows the `gpg --clearsign` reason, and the verdict is the same); the first refusal wins. The five old shell/Perl checks remain as thin `--only <check>` shims (33 to 37 lines each); `check-gh-body.py` is loaded as a module by the entry. An absent or empty entry, missing Python, missing marker, or other non-zero entry exit runs the old checks; a GNU-timeout exit 124/137 instead refuses with exit 2, runs no old checks, and logs nothing. When the old checks run, the fallback writes `~/.claude/pretooluse-fallback.log`; after they finish without an earlier refusal, it prints the once-per-session message only when jq finds a non-empty `session_id`, using a told-file containing one session ID so alternating sessions are told again.
 
 The legacy-checks folder keeps the old scripts, and `pretooluse.equivalence.test.py` sends every command of the old suites to both old and new code and requires the same verdict and words. Delete both once the new code has been in use long enough to trust.
 
@@ -101,23 +101,27 @@ A cwd that cannot be converted in time refuses the signed operation instead of a
 
 The machine guards are stricter than under Git for Windows' grep: a command spelt with the long s (U+017F) or the Kelvin sign (U+212A) counts as the same word as one spelt with s or k, because GNU grep `-i` folds them in a UTF-8 locale and the old script ran under it. The comparison test skips new-only refusals containing those two characters, so it does not itself show what GNU grep folds; the Linux CI leg, where the old script is GNU grep, does. The `gpg --clearsign` and `cmd /K` matching follows Perl's folding of the same two characters. Python's case-insensitive match also treats the dotless i and the dotted capital I as i there, which Perl does not; that only refuses more, and is left because it fails closed.
 
+The decision model still sees a command that another check refused: after a refusal, the entry runs the decision-model check for its log line only, and its answer never changes the refusal; a failure there is ignored. The old six hooks ran side by side, so they logged refused commands too.
+
+The old hooks each had Claude Code's default limit, except the Japanese-body hook with 10 seconds and the decision-model hook with 3 seconds. The one entry has one 30-second limit for everything, with the internal budget described above.
+
+When the entry does not answer and an old script is missing, a mandatory old check that cannot run now refuses the command with exit 2 and the message `The command check could not run (...)` plus the way out; earlier, six missing scripts were each a non-blocking hook error and the command ran. On such a machine, every Bash and PowerShell command is refused until the files are restored; the way out is the user's `!` prefix, then `dotfm add claude --apply`.
+
+The fallback runs the old checks in this order: attribution, machine guards, gpg-clearsign, gpg-cache (mandatory: a check that cannot run or finish refuses), then the Japanese-body check and the decision model (optional).
+
 The installed hook files are links into the checkout. The order is: merge main into the checkout that the home folder's links point to; run `dotfm apply` to link `pretooluse.py` into `~/.claude`; then run `setup.ps1` to write the one-entry settings. Merging on GitHub alone changes nothing in the home folder. A copied shim, rather than a link, has nothing beside it and refuses. A session refused for every command still has the user's `!` prefix; those commands skip hooks.
 
 To undo the change, revert the merge in that checkout, then run `setup.ps1` to write the old settings from the old sample. Between the revert and `setup.ps1`, the one-entry command falls back to the old names; after `setup.ps1`, the old settings no longer call the entry at all. The links may dangle, and a copied shim has nothing beside it and refuses. A session refused for every command still has the user's `!` prefix, whose commands skip hooks.
 
 Timing measured on 2026-12-30 on the owner's Windows 11 machine with Git for Windows, using `bash -c '<command>'` as Claude does, 15-run medians with the machine lightly loaded: six old hooks took 1437–1710 ms of process time versus 161–209 ms for the entry, while Claude's displayed wait fell only modestly, from 489–615 ms for the slowest old hook to 415–494 ms for the complete new wrapper; the main saving is process time and process starts, not a dramatic reduction in displayed wait.
 
-The section above, down to the timing, was written by Codex (OpenAI, `codex exec`) from the code and the test results.
+The section above, down to the timing, and the three paragraphs on the settings merge below it were written by Codex (OpenAI, `codex exec`) from the code and the test results; Claude corrected one clause on the old hooks' time limits.
 
-On apply with a hook record, hooks in `settings.json` are merged by entry: `settings.hooks.applied.json` beside `settings.json` holds the sample's hooks from the previous apply, and identity is event + matcher + command.
+Hooks are merged by entry, with identity equal to event + matcher + command; `settings.hooks.applied.json` holds the sample's hooks from the previous apply.
 
-A retired sample hook is removed, while a hook the sample never carried stays; a staying hook joins the matching sample group after its hooks, or keeps its own group after the sample's groups. A hook with the sample's identity takes the sample's form, including its timeout, while matcher comparison is case-sensitive.
+`claude/settings.hooks.legacy.json` lists the six old guard entries, and on every apply those entries count as the repository's whether or not a record exists, so an apply made before the list existed still removes them when the sample no longer carries them. A kept hook that only respells a repository hook, this sample's or the list's, in spacing, quotes or slash direction, or sits under another matcher, stays and draws a warning.
 
-On the first apply, `settings.hooks.legacy.json` supplies the six hooks older repository versions wrote as the previous apply's hooks, so they are removed when the sample stops carrying them; once a record exists, the legacy list is ignored. A kept hook that only respells a sample hook in spacing, quotes or slash direction stays beside it and is named in a warning for manual removal.
-
-A call without a record path still replaces the hooks whole, so only record-aware mode preserves private settings.
-
-Two older kinds of entry are not in the legacy list and stay on a machine that still has them: `bash ~/.claude/check-remote-schtasks.sh` under the Bash and PowerShell matchers, and the earlier inline jq attribution hooks. Adding them to the list is for a later change.
+Two older kinds of entry are not in the list and stay: `bash ~/.claude/check-remote-schtasks.sh` under Bash and PowerShell, and the earlier inline jq attribution hooks. Retirement removes an owned entry once the sample no longer carries it, with no check that a successor exists. A call without a record path replaces whole.
 
 ## The signing key expires
 

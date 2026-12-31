@@ -121,6 +121,21 @@ class Deadlines(unittest.TestCase):
         command = 'git config --global commit.gpgsign true #--li\u017ft'  # a long s inside a comment is not --list
         self.assertIsNotNone(pretooluse.check_machine_guards({'tool_input': {'command': command}}))
 
+    def test_the_decision_model_still_sees_a_command_another_check_refused(self):
+        seen = []
+        refuse = lambda payload: pretooluse.deny('refused')
+        judge = lambda payload: seen.append(payload) or pretooluse.decision('ask', 'judge')
+        out = self.run_main({'attribution': refuse, 'judge': judge})
+        self.assertEqual(len(seen), 1)  # it logs the command, as when the six hooks ran side by side
+        self.assertIn('refused', out)
+        self.assertNotIn('judge', out)  # the refusal stays the answer
+
+    def test_a_broken_decision_model_does_not_change_a_refusal(self):
+        def broken(payload):
+            raise RuntimeError('x')
+        out = self.run_main({'attribution': lambda payload: pretooluse.deny('refused'), 'judge': broken})
+        self.assertIn('refused', out)
+
     def test_an_optional_check_that_cannot_finish_gives_no_verdict(self):
         def hung(payload):
             raise pretooluse.Skipped('slow')

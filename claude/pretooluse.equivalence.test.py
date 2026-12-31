@@ -540,7 +540,7 @@ class Equivalence(unittest.TestCase):
             return result
         return check
 
-    def test_the_entry_runs_all_six_checks_in_the_old_order(self):
+    def test_the_entry_runs_all_six_checks_in_the_entrys_own_order(self):
         names = list(pretooluse.CHECKS)
         self.assertEqual(names, ['attribution', 'machine-guards', 'gpg-clearsign', 'gpg-cache', 'gh-body', 'judge'])
         calls = []
@@ -580,7 +580,7 @@ class Equivalence(unittest.TestCase):
         pretooluse.STARTED = time.monotonic() - SHIPPED_BUDGET - 100
         self.assertEqual(pretooluse.time_left(), 0.5)
 
-    def test_the_entry_gives_the_first_refusal_in_the_old_order(self):
+    def test_the_entry_gives_the_first_refusal_in_its_own_order(self):
         order = ('attribution', 'machine-guards', 'gpg-clearsign')
         for command in self.commands:
             expected = next((out for out in (pretooluse.CHECKS[n](self.payload(command)) for n in order) if out), None)

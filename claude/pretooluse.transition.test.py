@@ -201,6 +201,7 @@ class Transition(unittest.TestCase):
                 self.assertIn(b'jq', done.stderr)
 
     def test_the_fallback_runs_the_six_checks_in_order_and_the_first_four_are_mandatory(self):
+        # README: "The fallback runs the old checks in this order" (the paragraph on the decision model and the timeouts).
         lines = [line.strip() for line in self.settings_commands()[0].splitlines() if line.strip().startswith('run ')]
         names = [line.split('"$HOME/.claude/')[1].split('"')[0] for line in lines]
         self.assertEqual(names, ['check-attribution.sh', 'check-machine-guards.sh', 'check-gpg-clearsign.pl',

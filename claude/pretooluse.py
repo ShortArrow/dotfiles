@@ -13,8 +13,8 @@ the hook input once and runs the checks in order, in this process:
 
 The three that only read the command text come first; the three that start a
 process follow. The first check that refuses decides; later checks do not run.
-A check that does not answer in time gives no verdict and the rest run; a check that raises
-refuses the command, with the way out in the reason. Silence is the
+A mandatory check (attribution, machine guards, gpg-clearsign, gpg-cache) that does not answer in time or
+raises refuses the command, with the way out in the reason; the other two give no verdict and the rest run. Silence is the
 allow verdict, as before. `--only NAME` runs one check: the old script names
 (check-attribution.sh and the others) are now thin calls to this with that
 flag, so their own test suites still run against this code.
@@ -628,8 +628,10 @@ def main(argv):
     if not isinstance(payload, dict):
         return 1
     verdict = None
+    ran = []
     global DEADLINE
     for name in names:
+        ran.append(name)
         now = time.monotonic()
         DEADLINE = now + CHECK_SHARE[name] if name in CHECK_SHARE else None
         if name in MANDATORY and now - STARTED >= BUDGET:  # nothing left to run it with
@@ -654,6 +656,15 @@ def main(argv):
         if out:
             verdict = out
             break
+    if verdict and 'judge' in names and 'judge' not in ran:
+        # The six hooks ran side by side, so the decision model logged a refused command too; its answer cannot
+        # change a refusal, and a failure here must not either.
+        DEADLINE = None
+        if time.monotonic() - STARTED < BUDGET:
+            try:
+                CHECKS['judge'](payload)
+            except Exception:
+                pass
     DEADLINE = None
     sys.stdout.buffer.write((RAN + '\n').encode('ascii'))
     if verdict:
