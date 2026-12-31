@@ -648,8 +648,8 @@ def main(argv):
                 continue
         except Exception as error:  # a check that is broken refuses: a guard must not fail open
             out = deny(f'pretooluse.py: the {name} check failed ({error!r}), so this command is refused instead of '
-                       f'passing unchecked. Way out: the user types `! dotfm add claude --apply` after restoring '
-                       f'claude/pretooluse.py, or restores ~/.claude/settings.json from the backup setup.ps1 made.')
+                       f'passing unchecked. Retry the same command once, because the failure may be momentary. If it is refused again, tell the user which check failed (named above): they restore it by typing `! dotfm add claude --apply` after restoring '
+                       f'claude/pretooluse.py, or from the backup setup.ps1 made of ~/.claude/settings.json.')
         if out:
             verdict = out
             break
