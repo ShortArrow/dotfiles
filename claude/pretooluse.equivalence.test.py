@@ -554,12 +554,12 @@ class Equivalence(unittest.TestCase):
         self.run_main_with(checks)
         self.assertEqual(calls, list(pretooluse.CHECKS))
 
-    def test_the_first_refusal_ends_the_run(self):
+    def test_the_first_refusal_stops_the_checks_and_only_the_decision_model_still_runs(self):
         calls = []
         refusal = {'hookSpecificOutput': {'permissionDecision': 'deny'}}
         checks = {n: self.recorder(calls, n, refusal if n == 'gpg-cache' else None) for n in pretooluse.CHECKS}
         out = self.run_main_with(checks)
-        self.assertEqual(calls, ['attribution', 'machine-guards', 'gpg-clearsign', 'gpg-cache'])
+        self.assertEqual(calls, ['attribution', 'machine-guards', 'gpg-clearsign', 'gpg-cache', 'judge'])  # the judge only logs
         self.assertEqual(len(out.strip().splitlines()), 1)
 
     def test_the_budget_fits_inside_the_hook_limit(self):
