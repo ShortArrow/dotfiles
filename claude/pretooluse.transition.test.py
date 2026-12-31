@@ -178,10 +178,19 @@ class Transition(unittest.TestCase):
             for name, payload in triggers:
                 with self.subTest(entry=label, shim=name):
                     done = self.run_command(f'bash "{home.as_posix()}/{name}"', payload)
-                    self.assertIn(b'deny', done.stdout)  # the old body answers
+                    self.assertIn(b'deny', done.stdout, (done.returncode, done.stderr))  # the old body answers
             with self.subTest(entry=label, shim='the hook command'):
                 done = self.run_command(self.settings_commands()[0], REFUSED)
-                self.assertIn(b'deny', done.stdout)
+                self.assert_refused(done, b'Attribution trailer', hook_command=True)
+
+    def test_a_slow_mandatory_check_within_the_total_limit_does_not_refuse(self):
+        tree = self.new_tree()
+        (tree / 'pretooluse.py').write_text('')
+        (tree / 'check-machine-guards.sh').unlink()
+        (tree / 'check-machine-guards.sh').write_text('sleep 10\n', newline='\n')
+        self.install(tree, entry_link=True)
+        done = self.run_command(self.settings_commands()[0], FINE)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     BASH_SHIMS = ('check-attribution.sh', 'check-machine-guards.sh', 'check-gpg-cache.sh', 'judge-command.sh')
 
@@ -275,7 +284,7 @@ class Transition(unittest.TestCase):
         started = __import__('time').monotonic()
         done = self.run_command(self.settings_commands()[0], FINE)
         self.assertEqual(done.returncode, 2)
-        self.assertLess(__import__('time').monotonic() - started, 25)
+        self.assertLess(__import__('time').monotonic() - started, 30)  # before the harness's own limit
 
     def test_the_two_hook_commands_are_the_same(self):
         self.assertEqual(len(set(self.settings_commands())), 1)
