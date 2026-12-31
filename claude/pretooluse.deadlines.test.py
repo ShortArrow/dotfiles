@@ -20,7 +20,7 @@ spec = importlib.util.spec_from_file_location('pretooluse', HERE / 'pretooluse.p
 pretooluse = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pretooluse)
 
-SHIPPED = {name: getattr(pretooluse, name) for name in ('BUDGET', 'STARTED', 'CHECK_SHARE', 'DEADLINE')}
+SHIPPED = {name: getattr(pretooluse, name) for name in ('BUDGET', 'STARTED', 'CHECK_SHARE', 'DEADLINE', 'LOG_ONLY_SECONDS')}
 
 
 class Deadlines(unittest.TestCase):
@@ -129,6 +129,23 @@ class Deadlines(unittest.TestCase):
         self.assertEqual(len(seen), 1)  # it logs the command, as when the six hooks ran side by side
         self.assertIn('refused', out)
         self.assertNotIn('judge', out)  # the refusal stays the answer
+
+    def test_the_refusal_is_written_before_the_decision_model_logs_and_the_log_call_is_short(self):
+        seen = {}
+
+        def judge(payload):
+            seen['written'] = sys.stdout.buffer.getvalue().decode('utf-8')
+            seen['time_left'] = pretooluse.time_left()
+        self.run_main({'attribution': lambda payload: pretooluse.deny('refused'), 'judge': judge})
+        self.assertIn('refused', seen['written'])
+        self.assertLessEqual(seen['time_left'], pretooluse.LOG_ONLY_SECONDS + 0.1)
+
+    def test_the_decision_model_is_not_run_for_a_refusal_when_the_budget_is_nearly_spent(self):
+        seen = []
+        pretooluse.STARTED = time.monotonic() - (pretooluse.BUDGET - pretooluse.LOG_ONLY_SECONDS + 1)
+        out = self.run_main({'attribution': lambda payload: pretooluse.deny('refused'), 'judge': lambda payload: seen.append(1)})
+        self.assertEqual(seen, [])
+        self.assertIn('refused', out)
 
     def test_a_broken_decision_model_does_not_change_a_refusal(self):
         def broken(payload):

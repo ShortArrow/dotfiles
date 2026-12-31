@@ -92,6 +92,13 @@ class Transition(unittest.TestCase):
                 fine = self.run_command(command, FINE)
                 self.assertEqual((fine.returncode, fine.stdout.strip()), (0, b''), fine.stderr)
 
+    def assert_refused(self, done):
+        """A refusal is a deny answer, or exit 2 with its reason on stderr (a step that could not run or finish,
+        as under heavy load); exit 0 with no deny is a command passed unchecked."""
+        said_deny = done.returncode == 0 and b'deny' in done.stdout
+        said_exit_2 = done.returncode == 2 and bool(done.stderr.strip())
+        self.assertTrue(said_deny or said_exit_2, f'passed unchecked: exit {done.returncode}; stdout {done.stdout!r}; stderr {done.stderr!r}')
+
     def path_with_broken_jq(self):
         """PATH with a jq in front that fails, as a missing or damaged one does."""
         stub = self.base / 'broken-jq'
@@ -183,11 +190,11 @@ class Transition(unittest.TestCase):
                 runner = 'perl' if name.endswith('.pl') else 'bash'
                 with self.subTest(entry=label, shim=name):
                     done = self.run_command(f'{runner} "{home.as_posix()}/{name}"', payload)
-                    self.assertIn(b'deny', done.stdout)
+                    self.assert_refused(done)
             for name, payload in triggers:
                 with self.subTest(entry=label, shim='the hook command', check=name):
                     done = self.run_command(self.settings_commands()[0], payload)
-                    self.assertIn(b'deny', done.stdout)
+                    self.assert_refused(done)
 
     def test_every_bash_shim_refuses_when_jq_fails_and_an_old_body_would_answer(self):
         tree = self.new_tree()

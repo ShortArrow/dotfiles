@@ -12,9 +12,10 @@ the hook input once and runs the checks in order, in this process:
     judge          the decision model's advice (it only ever adds a question)
 
 The three that only read the command text come first; the three that start a
-process follow. The first check that refuses decides; later checks do not run.
-A mandatory check (attribution, machine guards, gpg-clearsign, gpg-cache) that does not answer in time or
-raises refuses the command, with the way out in the reason; the other two give no verdict and the rest run. Silence is the
+process follow. The first check that refuses decides; later checks do not run, except that the decision
+model still sees a refused command, for its log line only. A check that raises refuses the command, with the
+way out in the reason; a mandatory check (attribution, machine guards, gpg-clearsign, gpg-cache) that does not
+answer in time refuses too, and the other two then give no verdict and the rest run. Silence is the
 allow verdict, as before. `--only NAME` runs one check: the old script names
 (check-attribution.sh and the others) are now thin calls to this with that
 flag, so their own test suites still run against this code.
@@ -218,6 +219,7 @@ def launch(argv, **kwargs):
 
 BUDGET = 25  # seconds for everything the process starts; the hook's own limit is 30 (settings.sample.json)
 STARTED = time.monotonic()
+LOG_ONLY_SECONDS = 3  # the decision model's log-only call after a refusal; it starts only if this much of BUDGET is left
 STEP_LIMIT = 8  # seconds for one git or gpg call, so one hung step leaves time for the checks after it
 # Seconds one check may take altogether; a check not listed may use what is left of BUDGET. The shares
 # of the two that start processes before the last one, with the slack of the last, stay inside BUDGET.
@@ -594,7 +596,7 @@ def check_judge(payload):
 
 
 # The checks that only read the command text come first; those that start a process
-# (git, gpg, yomiyasu, curl) follow, so a slow or failing one cannot hold up a refusal.
+# (git, gpg, yomiyasu, curl) follow, so a slow one cannot hold up a refusal the text alone decides.
 CHECKS = {
     'attribution': check_attribution,
     'machine-guards': check_machine_guards,
@@ -656,19 +658,21 @@ def main(argv):
         if out:
             verdict = out
             break
-    if verdict and 'judge' in names and 'judge' not in ran:
-        # The six hooks ran side by side, so the decision model logged a refused command too; its answer cannot
-        # change a refusal, and a failure here must not either.
-        DEADLINE = None
-        if time.monotonic() - STARTED < BUDGET:
-            try:
-                CHECKS['judge'](payload)
-            except Exception:
-                pass
     DEADLINE = None
     sys.stdout.buffer.write((RAN + '\n').encode('ascii'))
     if verdict:
         sys.stdout.buffer.write((json.dumps(verdict, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))
+    sys.stdout.buffer.flush()
+    if verdict and 'judge' in names and 'judge' not in ran and time.monotonic() - STARTED < BUDGET - LOG_ONLY_SECONDS:
+        # The six hooks ran side by side, so the decision model logged a refused command too. The refusal is
+        # already written; the answer cannot change it, a failure here must not either, and the call ends
+        # inside the budget so the caller's own limit cannot cut it short.
+        DEADLINE = time.monotonic() + LOG_ONLY_SECONDS
+        try:
+            CHECKS['judge'](payload)
+        except Exception:
+            pass
+        DEADLINE = None
     return 0
 
 
