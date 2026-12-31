@@ -142,6 +142,7 @@ class Transition(unittest.TestCase):
                 done = self.run_command(command, FINE)
                 self.assertEqual(done.returncode, 2, done.stderr)
                 self.assertIn(b'check-gh-body.py is missing', done.stderr)
+                self.assertIn(b'Retry the same command once', done.stderr)
 
     def test_when_nothing_can_run_the_command_is_refused(self):
         self.install(self.new_tree(), entry_link=True)
