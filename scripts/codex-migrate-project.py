@@ -223,16 +223,18 @@ def _copy_into(home, target, rollouts):
         elif plain.startswith('\\\\?\\'):
             plain = plain[4:]
         source = Path(plain) if plain and Path(plain).is_absolute() else home / plain
-        if not plain or not source.is_file():
+        stored = [path for path in (source, source.with_name(source.name + '.zst')) if path.is_file()] if plain else []
+        if not stored:
             missing.append(rollout)
             continue
-        try:
-            relative = source.resolve().relative_to(home.resolve())
-        except ValueError:
-            relative = Path('rollouts-outside-the-home') / str(index) / source.name
-            outside[relative.as_posix()] = str(source)
-        (target / relative).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target / relative)
+        for found in stored:
+            try:
+                relative = found.resolve().relative_to(home.resolve())
+            except ValueError:
+                relative = Path('rollouts-outside-the-home') / str(index) / found.name
+                outside[relative.as_posix()] = str(found)
+            (target / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(found, target / relative)
     if outside:  # where each copy under rollouts-outside-the-home came from, for putting it back
         (target / 'outside-the-home.json').write_text(json.dumps(outside, indent=2), encoding='utf-8')
     return target, missing

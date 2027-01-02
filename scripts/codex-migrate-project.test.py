@@ -281,6 +281,19 @@ class Applying(Fixture):
         backup = next((self.home / 'migrate-backups').iterdir())
         self.assertEqual((backup / 'sessions' / 'zst.jsonl.zst').read_bytes(), original)
 
+    def test_a_rollout_recorded_by_its_plain_name_but_stored_compressed_is_saved(self):
+        recorded = self.home / 'sessions' / 'zst.jsonl'
+        backup, missing = tool.back_up(self.home, [str(recorded)])
+        self.assertEqual(missing, [])
+        self.assertEqual((backup / 'sessions' / 'zst.jsonl.zst').read_bytes(),
+                         (self.home / 'sessions' / 'zst.jsonl.zst').read_bytes())
+
+    def test_a_rollout_stored_both_plain_and_compressed_keeps_both(self):
+        (self.home / 'sessions' / 'zst.jsonl').write_text('plain')
+        backup, missing = tool.back_up(self.home, [str(self.home / 'sessions' / 'zst.jsonl')])
+        self.assertEqual(missing, [])
+        self.assertEqual(sorted(p.name for p in (backup / 'sessions').iterdir()), ['zst.jsonl', 'zst.jsonl.zst'])
+
     def test_copying_the_backup_back_and_removing_the_new_plain_file_undoes_the_move(self):
         before = digest_tree(self.home)
         self.assertEqual(self.run_tool('--apply')[0], 0)
