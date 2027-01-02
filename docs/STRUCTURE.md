@@ -30,6 +30,7 @@ dotfiles/
 │   ├── DiffPath.ps1           registry PATH against the declared file
 │   ├── Test-SupplyChain.ps1   guards on the tool installers
 │   ├── Sync-MiseBinFarm.ps1   rebuilds the symlink farm after a mise install
+│   ├── Measure-ShimCost.ps1   read-only: re-measures the figures in the shim-cost note
 │   ├── doctor.ps1             commands, where they resolve from, PATH headroom
 │   ├── Resize-VirtualDrive.ps1  grows the Dev Drive VHDX
 │   └── ics.ps1                Internet Connection Sharing, interactively

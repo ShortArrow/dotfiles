@@ -1,91 +1,33 @@
 #!/usr/bin/env perl
-# PreToolUse guard: the signing passphrase is cached by the user typing
-# `! git unlock`, never by the agent running gpg --clearsign itself or
-# handing that line to the user.
-#
-# Reads the hook's tool_input JSON on stdin. Prints a deny decision when a
-# segment of the command line runs gpg with --clearsign (or --clear-sign);
-# prints nothing otherwise. Silence is the allow verdict.
-#
-# gpg is gpg, gpg2 or gpg.exe by name or path, the gpg.program that
-# `git config` prints, or a variable named gpg. The line is split into
-# segments at ; & | ( ) { } and newlines that stand outside quotes, and each
-# segment is judged by its leading command, so a commit message, a grep
-# pattern or an echo that mentions --clearsign passes. git unlock passes:
-# its script uses --clearsign, but the line the agent runs does not.
+# The gpg --clearsign check lives in pretooluse.py, which runs it with the other
+# command checks in one process; this name stays for its own tests and for
+# settings that still list the checks one by one. The file is looked up beside
+# the real place of this link (the installed copy is a link into the checkout),
+# the old body in legacy-checks/ answers when the entry or python is absent, and
+# a check that cannot run at all refuses (exit 2).
 use strict;
 use warnings;
-use utf8;
-use JSON::PP;
-
-my $reason = '署名のパスフレーズは ! git unlock でユーザーに入れてもらう。エージェントは打たない。'
-  . ' (The signing passphrase is entered by the user with `! git unlock`; the agent does not run gpg --clearsign itself.)';
-
-my $input = do { local $/; <STDIN> };
-my $command = eval { decode_json($input)->{tool_input}{command} } // '';
-exit 0 if $command eq '';
-
-for my $segment (segments($command)) {
-  my ($name, $rest) = leader($segment);
-  next unless defined $name && is_gpg($name);
-  next unless $rest =~ /\s--clear-?sign(?=\s|$)/i;
-  print encode_json({
-    hookSpecificOutput => {
-      hookEventName => 'PreToolUse',
-      permissionDecision => 'deny',
-      permissionDecisionReason => $reason,
-    },
-  }), "\n";
-  last;
-}
-exit 0;
-
-sub is_gpg {
-  my ($name) = @_;
-  return $name =~ /^gpg2?$/
-    || $name =~ /^\$\{?gpg\}?$/
-    || $name =~ /^\$\(git\s+config\b.*\bgpg\.program\)$/;
-}
-
-sub segments {
-  my ($text) = @_;
-  my @out;
-  my $current = '';
-  my $quote = '';
-  for my $char (split //, $text) {
-    if ($quote) {
-      $quote = '' if $char eq $quote;
-      $current .= $char;
-    } elsif ($char eq "'" || $char eq '"') {
-      $quote = $char;
-      $current .= $char;
-    } elsif ($char =~ /[;&|(){}\n]/) {
-      push @out, $current;
-      $current = '';
-    } else {
-      $current .= $char;
-    }
+use Cwd qw(abs_path);
+use File::Basename qw(dirname);
+use File::Temp qw(tempfile);
+my $dir = dirname(abs_path($0) // $0);
+my $entry = "$dir/pretooluse.py";
+my $old = "$dir/legacy-checks/check-gpg-clearsign.pl";
+my $input = do { local $/; <STDIN> } // '';
+my ($handle, $saved) = tempfile(UNLINK => 1);
+binmode $handle;
+print {$handle} $input;
+close $handle;
+if (-s $entry) {
+  # Not exec: a python that starts and fails leaves a non-zero status, and then the old body answers.
+  for my $python ('python', 'python3') {
+    my $out = `$python "$entry" --only gpg-clearsign < "$saved" 2>/dev/null`;
+    if ($? == 0 && $out =~ s/\Apretooluse-ran(?:\n|\z)//) { print $out; exit 0; }
   }
-  push @out, $current;
-  return grep { /\S/ } map { s/^\s+|\s+$//gr } @out;
 }
-
-# The command a segment runs, lowercased, without quotes, path or .exe, and
-# the segment text from that command on. `cmd /c` and wrappers are looked
-# through. A quoted command substitution is kept whole.
-sub leader {
-  my ($segment) = @_;
-  my $rest = $segment;
-  $rest =~ s/^\s*[&.!]\s+//;
-  my ($token) = $rest =~ /^\s*("[^"]*"|'[^']*'|\S+)/;
-  return unless defined $token;
-  (my $name = lc $token) =~ tr/'"//d;
-  $name =~ s{.*[\\/]}{} unless $name =~ /^\$\(/;
-  $name =~ s/\.exe$//;
-  my $after = substr($rest, index($rest, $token) + length $token);
-  return leader($after) if $name =~ /^(?:sudo|exec|command|call)$/;
-  if ($name eq 'cmd' && $after =~ s{^\s*/[ck]\s+}{}i) {
-    return leader($after);
-  }
-  return ($name, $rest);
+if (-f $old) {
+  open(STDIN, '<', $saved) or die "cannot reread the input: $!";
+  exec($^X, $old);
 }
+print STDERR "check-gpg-clearsign.pl: neither pretooluse.py (with python) nor legacy-checks/check-gpg-clearsign.pl found beside $dir\n";
+exit 2;

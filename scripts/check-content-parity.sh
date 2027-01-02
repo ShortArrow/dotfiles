@@ -10,7 +10,9 @@
 # The second is the quiet one — the site still renders, just wrong.
 #
 # Staleness is judged by the commit that last touched each file, not by
-# mtime, which a checkout does not preserve.
+# mtime, which a checkout does not preserve. Every `git log` here passes
+# --no-show-signature: with log.showSignature on, git prints the signature
+# verdict ahead of the --format line and the value no longer reads as one number.
 #
 # Sections are opted in rather than enforced everywhere: the docs section is
 # the tool readmes, mounted from beside the configuration they document, and
@@ -54,7 +56,7 @@ fi
 # the comparison is skipped, so the check passes without having run.
 last_commit_epoch() {
   local recorded
-  recorded=$(git log -1 --format=%ct -- "$1" 2>/dev/null || true)
+  recorded=$(git log --no-show-signature -1 --format=%ct -- "$1" 2>/dev/null || true)
   printf '%s' "${recorded:-0}"
 }
 
@@ -62,7 +64,7 @@ last_commit_epoch() {
 # and so differs between a checkout and a CI runner. Comparing abbreviations
 # made the exceptions file match locally and miss in CI.
 last_commit_sha() {
-  git log -1 --format=%H -- "$1" 2>/dev/null || true
+  git log --no-show-signature -1 --format=%H -- "$1" 2>/dev/null || true
 }
 
 # Some edits belong to one language and have no counterpart: a Japanese

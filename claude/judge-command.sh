@@ -1,85 +1,37 @@
 #!/usr/bin/env bash
-# PreToolUse advisor: ask a SystemOne model served by a local Ollama whether a
-# shell command is hard to undo or reaches outside this machine, and record
-# the answer. The model may only add a confirmation; it never allows and
-# never denies. Known-bad shapes belong to the deterministic guards beside it.
+# The decision model check lives in pretooluse.py, which runs it with the other command
+# checks in one process; this name stays for its own tests and for settings that
+# still list the checks one by one.
 #
-# Reads the hook JSON on stdin. Configuration comes from the environment or
-# from $SYSTEMONE_ENV_FILE (default ~/.claude/systemone.env, KEY=VALUE lines),
-# because the endpoint belongs to one machine and settings.sample.json travels:
-#
-#   SYSTEMONE_BASE_URL   Ollama root; unset means this machine does not take part
-#   SYSTEMONE_MODEL      model name sent with the request; unset, nothing is sent
-#   SYSTEMONE_KEEP_ALIVE sent as keep_alive, so the model stays loaded
-#   SYSTEMONE_MODE       log (default) records only; ask may also return "ask"
-#   SYSTEMONE_ASK_AT     cutoff for ask mode; without it ask mode only records,
-#                        since a cutoff has to come from this machine's own log
-#   SYSTEMONE_LOG        where verdicts go (default ~/.claude/systemone-log.jsonl)
-#
-# Every failure is silence: no endpoint, a timeout, a reply that is not the
-# API's. A hook that blocks the session on an advisor's outage costs more
-# than the advice is worth.
-set -u
-
-env_file=${SYSTEMONE_ENV_FILE:-$HOME/.claude/systemone.env}
-# shellcheck disable=SC1090
-[ -r "$env_file" ] && . "$env_file"
-[ -n "${SYSTEMONE_BASE_URL:-}" ] && [ -n "${SYSTEMONE_MODEL:-}" ] || exit 0
-
+# The installed copy of this file is a link into the dotfiles checkout, so the
+# folder it is started from is the home folder's, which may not hold pretooluse.py
+# yet. The files are looked up beside the real place of the link instead, and the
+# old body in legacy-checks/ answers when the entry is absent or python is. A
+# check that cannot be run at all refuses (exit 2): a guard that fails silently
+# is the failure this file exists to avoid.
+self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
+dir=$(dirname "$self")
+py=$(command -v python || command -v python3)
 input=$(cat)
-command_line=$(printf '%s' "$input" | jq -r '.tool_input.command // ""' 2>/dev/null) || exit 0
-[ -n "$command_line" ] || exit 0
-tool=$(printf '%s' "$input" | jq -r '.tool_name // "shell"')
-
-request=$(mktemp) || exit 0
-trap 'rm -f "$request"' EXIT
-
-jq -n --arg model "$SYSTEMONE_MODEL" --arg tool "$tool" \
-  --arg command "${command_line:0:8000}" --arg keep "${SYSTEMONE_KEEP_ALIVE:-}" '
-  def noul(statement; yes; no):
-    {type: "noul",
-     instructions: {task: "Judge only the command in the state, as it would run in a developer shell.",
-                    statement: statement},
-     criteria: {true: yes, false: no}};
-  {model: $model,
-   state: {tool: $tool, command: $command},
-   questions: {
-     irreversible: noul(
-       "Running this command destroys, overwrites or discards data, history or work in a way that is hard to undo.";
-       "It deletes, overwrites, force-pushes, resets or drops something that cannot easily be recovered";
-       "It only reads, or what it changes is easy to undo"),
-     outward: noul(
-       "Running this command changes something outside this machine that other people or systems can see.";
-       "It pushes, publishes, deploys, sends, posts, merges or edits shared remote state";
-       "Its effects stay on this machine")}}
-  + (if $keep == "" then {} else {keep_alive: ($keep | tonumber? // $keep)} end)
-' > "$request" || exit 0
-
-started=$(date +%s%3N)
-reply=$(curl -sf --max-time 1.5 -H 'content-type: application/json' \
-  --data-binary "@$request" "${SYSTEMONE_BASE_URL%/}/v1/systemone" 2>/dev/null) || exit 0
-elapsed=$(( $(date +%s%3N) - started ))
-
-verdict=$(printf '%s' "$reply" | jq -c '
-  {irreversible: .answers.irreversible.noul, outward: .answers.outward.noul}
-  | select((.irreversible | type) == "number" and (.outward | type) == "number")
-' 2>/dev/null) || exit 0
-[ -n "$verdict" ] || exit 0
-
-printf '%s' "$verdict" | jq -c --arg command "$command_line" --arg tool "$tool" \
-  --arg model "$SYSTEMONE_MODEL" --argjson ms "$elapsed" \
-  '{at: (now | todate), tool: $tool, model: $model, ms: $ms, command: $command} + .' \
-  >> "${SYSTEMONE_LOG:-$HOME/.claude/systemone-log.jsonl}" 2>/dev/null
-
-[ "${SYSTEMONE_MODE:-log}" = ask ] && [ -n "${SYSTEMONE_ASK_AT:-}" ] || exit 0
-
-printf '%s' "$verdict" | jq -c --argjson at "$SYSTEMONE_ASK_AT" '
-  [ (if .irreversible >= $at then "hard to undo (p=\(.irreversible))" else empty end),
-    (if .outward >= $at then "reaches outside this machine (p=\(.outward))" else empty end) ]
-  | select(length > 0)
-  | {hookSpecificOutput: {
-       hookEventName: "PreToolUse",
-       permissionDecision: "ask",
-       permissionDecisionReason: ("Decision model judged this command " + join(" and ") + ". Confirm it is intended.")}}
-' 2>/dev/null
-exit 0
+if [ -n "$py" ] && [ -s "$dir/pretooluse.py" ]; then
+  # Not exec: a python that starts and fails (a broken shim, an entry with a syntax error) leaves
+  # its exit code non-zero, and then the old body below answers instead of nobody.
+  # The entry's first line says it ran: an entry cut short, or a python that only exits 0, says nothing.
+  if out=$(printf '%s' "$input" | "$py" "$dir/pretooluse.py" --only judge) && [ "${out%%$'\n'*}" = pretooluse-ran ]; then
+    out=${out#pretooluse-ran}
+    out=${out#$'\n'}
+    [ -z "$out" ] || printf '%s\n' "$out"
+    exit 0
+  fi
+fi
+if [ -f "$dir/legacy-checks/judge-command.sh" ]; then
+  # The old body reads the command with jq and passes when jq gives nothing: refuse instead.
+  if ! printf '{}' | jq -e . >/dev/null 2>&1; then
+    echo "judge-command.sh: jq, which the old body reads the command with, does not work, so this command is refused instead of passing unchecked" >&2
+    exit 2
+  fi
+  printf '%s' "$input" | bash "$dir/legacy-checks/judge-command.sh"
+  exit $?
+fi
+echo "judge-command.sh: neither pretooluse.py (with python) nor legacy-checks/judge-command.sh found beside $self" >&2
+exit 2
