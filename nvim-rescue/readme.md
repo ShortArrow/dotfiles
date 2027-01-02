@@ -49,7 +49,7 @@ erroring on every buffer.
 
 | Server | Command |
 |---|---|
-| lua_ls | `lua-language-server` |
+| luals | `lua-language-server` |
 | rust_analyzer | `rust-analyzer` |
 | clangd | `clangd` |
 | gopls | `gopls` |

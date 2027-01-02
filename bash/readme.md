@@ -14,8 +14,8 @@ tags: ["docs"]
 rm -rf ~/.bash_myplug
 rm -rf /usr/local/bin/.bash_myplug
 # make symbolic links
-ln -s $HOME/Documents/GitHub/dotfiles/bash/bash_myplug.sh ~/.bash_myplug
-ln -s $HOME/Documents/GitHub/dotfiles/bash/bash_myplug.sh /usr/local/bin/.bash_myplug
+ln -s $HOME/Documents/GitHub/dotfiles/bash/src ~/.bash_myplug
+ln -s $HOME/Documents/GitHub/dotfiles/bash/src /usr/local/bin/.bash_myplug
 # check
 file ~/.bash_myplug
 file /usr/local/bin/.bash_myplug

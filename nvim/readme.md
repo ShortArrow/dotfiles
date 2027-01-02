@@ -14,7 +14,7 @@ Make SymbolicLink.
 
 ```powershell
 Remove-Item ./nvim/ -Recurse -Force
-New-Item -Type SymbolicLink -Path "$env:LOCALAPPDATA" -Name "nvim" -Value "$env:USERPROFILE/Documents/GitHub/dotfiles/nvim"
+New-Item -Type SymbolicLink -Path "$env:LOCALAPPDATA" -Name "nvim" -Value "$env:USERPROFILE/Documents/GitHub/dotfiles/nvim/src"
 Get-ChildItem -Path $env:LOCALAPPDATA -Force -ErrorAction 'silentlycontinue' |
 Where-Object { $_.Attributes -match "ReparsePoint" -and $_.Name -match "nvim"}
 ```
@@ -24,7 +24,7 @@ Where-Object { $_.Attributes -match "ReparsePoint" -and $_.Name -match "nvim"}
 ```bash
 rm -rf ~/.config/nvim
 # caution! Don't needs slash at last.
-ln -s $HOME/Documents/GitHub/dotfiles/nvim ~/.config/nvim
+ln -s $HOME/Documents/GitHub/dotfiles/nvim/src ~/.config/nvim
 ls ~/.config/nvim # check link
 ```
 
