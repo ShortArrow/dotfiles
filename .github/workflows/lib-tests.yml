@@ -1,6 +1,6 @@
-# The Pester tests under lib/ pin how links are made and how registries and
-# settings are read. No other workflow runs them, so a change that alters that
-# behaviour went in unnoticed unless someone ran them by hand.
+# Run Pester tests under lib/ and pwsh/src/New-Password.Tests.ps1.
+# These tests pin link creation, registry and settings reads, and password
+# generation; without this workflow, behavior changes could go unnoticed.
 name: lib-tests
 
 on:
@@ -19,11 +19,11 @@ jobs:
       - name: Install Pester
         shell: pwsh
         run: Install-Module Pester -RequiredVersion 6.0.1 -Scope CurrentUser -Force -SkipPublisherCheck
-      - name: Run the lib tests
+      - name: Run the Pester tests
         shell: pwsh
         run: |
           Import-Module Pester -RequiredVersion 6.0.1
-          $result = Invoke-Pester -Path lib -PassThru
+          $result = Invoke-Pester -Path lib, pwsh/src/New-Password.Tests.ps1 -PassThru
           # No test file leaves $result empty and all-skipped leaves nothing passed:
           # neither may count as a pass.
           if ($null -eq $result -or $result.Result -ne 'Passed' -or $result.PassedCount -eq 0) { exit 1 }
