@@ -1,5 +1,5 @@
 <#
-Set-ICS-Interactive.ps1
+ics.ps1
 
 Interactive Internet Connection Sharing (ICS) controller:
 - Shows a numbered list of network connections
@@ -62,9 +62,6 @@ function Get-Connections([object]$hnet)
     $list.Add([pscustomobject]@{
         Name       = $props.Name
         DeviceName = $props.DeviceName
-        Guid       = $props.Guid
-        Status     = $props.Status
-        MediaType  = $props.MediaType
         _Conn      = $conn
       })
   }
