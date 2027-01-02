@@ -1,0 +1,23 @@
+# scripts/codex-migrate-project.py moves Codex sessions to a project folder's
+# new path. Its test stands a stub `codex` and a made-up CODEX_HOME in a
+# throwaway folder, so no Codex is installed and no real session is read.
+name: codex-migrate-project
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - run: python scripts/codex-migrate-project.test.py
