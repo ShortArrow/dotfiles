@@ -135,6 +135,16 @@ class GhBody(unittest.TestCase):
         stub = Stub(verified=[JA])
         self.assertIsNone(self.verdict(f'cd {sub} && gh pr create --body-file b.md', stub))
 
+    def test_verify_runs_where_a_leading_cd_moved_to(self):
+        # yomiyasu keeps the record in the .yomiyasu/ of the repository the body was checked in,
+        # which a leading cd names; the session's own directory may be another clone.
+        sub = Path(self.dir, 'worktree')
+        sub.mkdir()
+        Path(sub, 'b.md').write_text(JA, encoding='utf-8')
+        stub = Stub(verified=[JA])
+        self.verdict(f'cd {sub} && gh pr create --draft --body-file b.md', stub)
+        self.assertEqual([Path(cwd) for _, cwd in stub.calls], [sub])
+
     def test_msys_drive_path_resolves(self):
         if os.name != 'nt':
             self.skipTest('MSYS paths exist only on Windows')
