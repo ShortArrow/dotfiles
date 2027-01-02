@@ -14,9 +14,9 @@ Use this script after moving or renaming a folder whose sessions are recorded by
 
 # What changes on the machine
 
-The script asks Codex's app server to update each selected session's working directory. It does not edit session files because Codex keeps the working directory in several places and addresses rollout files by byte offset. Codex may replace a compressed rollout with a plain `.jsonl` rollout. A backup is created under the Codex home in `migrate-backups`.
+The script asks Codex's app server to update each selected session's working directory. When a subagent cannot be resumed because a required ancestor’s post-move directory is wrong, the script holds it and everything below it unchanged; with `--apply`, the script lists each held session that was due to move on a failed line and exits 1, while a held ancestor not due to move gets no line. It does not edit session files because Codex keeps the working directory in several places and addresses rollout files by byte offset. Codex may replace a compressed rollout with a plain `.jsonl` rollout. A backup is created under the Codex home in `migrate-backups`.
 
-The backup contains `state_5.sqlite` and `thread_history_1.sqlite` when they exist, their existing `-wal` and `-shm` files, and the rollouts for sessions being moved. Rollouts outside the Codex home are stored under `rollouts-outside-the-home`, with `outside-the-home.json` recording their original paths.
+Before applying changes, the script backs up `state_5.sqlite` and `thread_history_1.sqlite` when they exist, their `-wal` and `-shm` files, the rollouts of sessions to move, and the rollouts of the parents resumed for those sessions. If Codex stores a rollout compressed, as a `.zst` file next to the recorded name, the backup preserves that stored file. Rollouts outside the Codex home are stored under `rollouts-outside-the-home`, with `outside-the-home.json` recording their original paths.
 
 If backup creation fails because of a file-system error, the script tries to remove the unfinished backup folder. If it cannot remove it, it prints a warning naming the folder and leaves it in place; the `migrate-backups` parent then is not empty. A folder whose existence cannot be determined is treated as still there and warned about. Unexpected errors in the script's own work end with exit code 1 and an `error:` line. Sessions that did not move are listed on `failed:` lines. Ctrl+C is not handled specially.
 
@@ -39,6 +39,7 @@ Copying only the main database file is not enough; the accompanying write-ahead 
 # What is not moved
 
 - Lists that Codex builds by scanning session files, including the default `thread/list`, `exec resume`, and the picker when the state database cannot answer, can still show the old path until the session has a new turn. The picker and `resume --last` read the state database first, which is updated.
+- Subagents that could not be resumed, and everything under them, were not moved.
 - Archived sessions under the old path stay there because Codex refuses to resume them. Unarchive them with `codex unarchive`, then run the script again.
 - The desktop app's own project list and catalog keep the old path.
 - Codex asks again whether to trust the new folder, and the project's hooks need to be trusted again.

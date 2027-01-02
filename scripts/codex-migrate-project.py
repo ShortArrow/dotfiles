@@ -3,13 +3,13 @@ r"""Keep session records under a folder's new path after the folder is moved.
 
 Run the script with the old and new folder paths. It performs a dry run by default. When no session can move, it prints the archived count when that count is above 0, then `nothing to move`, and stops. Otherwise, it prints the number of sessions that would move, the archived count when that count is above 0, a note naming running Codex processes with their ids when any are found, and the “not moved” list. It does not print session ids or paths. Add `--apply` to make changes. Use `--codex-home` to choose the Codex home. Use `--codex` with a command string or a JSON list such as `["C:\\Program Files\\x\\codex.exe"]`. Relative paths are taken from the working directory. A drive root supplied as NEW keeps its separator, such as `X:\`.
 
-The script asks Codex itself, through `codex app-server` and `thread/resume` with the new working directory, to record each new path. It does not edit session files. Codex keeps the working directory in several places and addresses rollout files by byte offset.
+The script asks Codex through `codex app-server` and `thread/resume` to record each new path and edits no session file; because Codex resumes a subagent only through its parent, ancestors are resumed first, with no new directory for an ancestor that is not moving. Codex records a resumed subagent’s parent directory whatever directory is requested, so a subagent is resumed only when its parent’s post-move directory is the directory the subagent should have; otherwise it and everything below it is held, not resumed, and unchanged. With `--apply`, each held session that was due to move is listed on a failed line and the exit code is 1, while a held ancestor not due to move gets no line; the hold can be caused by an ancestor higher than the parent. Codex stores the working directory in several places and addresses rollout files by byte offset.
 
 It refuses setup when it cannot obtain the list of running programs, the Codex version is not exactly `0.180.0`, the new folder is missing, the old folder still exists unless both names identify the same folder differing only in letter case on Windows, the state database cannot be read, the new folder's spelling does not match a name held by a parent folder's listing, Codex cannot be run, the Codex version check times out, or `--codex` is malformed. On Windows, it walks the new path from the root, listing each parent folder. It refuses with exit code 2, naming the spelling on disk, when a folder name differs from the listed name in letter case. The drive letter, server, and share are not checked. A name that the parent's listing does not hold, such as a short 8.3 alias, is passed over and the names below it are still checked. A junction or subst target is not followed beyond what its parent lists. A folder that cannot be listed ends the walk without a refusal. These refusals also apply to dry runs. With `--apply`, it additionally refuses when Codex or the desktop app is running, including a background server with no window, or when a backup cannot be made because of a file-system error. The running-program check matches only `codex`, `codex.exe`, and `chatgpt.exe` in the Windows and Linux listings; a macOS desktop app may not be recognised. If backup creation fails, the script tries to remove the unfinished backup folder. If it cannot remove it, it prints a warning naming the folder and leaves it in place; the `migrate-backups` parent then is not empty. A folder whose existence cannot be determined is treated as still there and warned about. Unexpected errors in the script's own work end with exit code 1 and an `error:` line. Sessions that did not move are listed on `failed:` lines. Ctrl+C is not handled specially.
 
 When the Codex program started for the version check exceeds its time limit, the script stops waiting and tries to stop it and what it started. On Windows, a program that already exited while a child of it is still running may leave that child running.
 
-Archived sessions are counted and skipped. Before applying changes, the script backs up `state_5.sqlite` and `thread_history_1.sqlite` when they exist, their `-wal` and `-shm` files, and the rollouts of sessions to move. Rollouts outside the Codex home are recorded under `rollouts-outside-the-home`, with an `outside-the-home.json` manifest. A missing rollout is warned about and is not included in the backup.
+Archived sessions are counted and skipped. Before applying changes, the script backs up `state_5.sqlite` and `thread_history_1.sqlite` when they exist, their `-wal` and `-shm` files, the rollouts of sessions to move, and the rollouts of the parents resumed for those sessions. Rollouts outside the Codex home are recorded under `rollouts-outside-the-home`, with an `outside-the-home.json` manifest. If Codex stores a rollout compressed, as a `.zst` file next to the recorded name, the backup preserves that stored file. A missing rollout is warned about and is not included in the backup.
 
 Success is decided by what the state database says afterwards. Exit code 0 means that nothing was refused or failed: the command was a dry run, an applied move succeeded, there was nothing to move, Codex reported an error for a session but the state database shows the new path, or a rollout was missing from the backup. In the latter cases, a `note:` line or warning is printed; exit code 0 does not mean that no message was printed. Exit code 1 means something failed, including an unexpected error; read the output. Exit code 2 means the operation was refused or argparse reported an argument error.
 
@@ -146,9 +146,9 @@ def running_codex_processes():
     return [f'{name} (pid {pid})' for name, pid in found if name.lower() in CODEX_PROCESS_NAMES]
 
 
-def read_threads(home):
-    """(id, cwd, rollout_path, archived) of every thread. The database is read from a copy, so a
-    reader never creates or changes the `-wal` and `-shm` files next to the real one."""
+def query_state(home, sql):
+    """Rows of the state database. It is read from a copy, so a reader never creates or changes
+    the `-wal` and `-shm` files next to the real one."""
     with tempfile.TemporaryDirectory() as scratch:
         for suffix in ('', '-wal'):
             source = Path(home) / ('state_5.sqlite' + suffix)
@@ -156,9 +156,34 @@ def read_threads(home):
                 shutil.copy2(source, Path(scratch) / source.name)
         db = sqlite3.connect(Path(scratch) / 'state_5.sqlite')
         try:
-            return db.execute('select id, cwd, rollout_path, coalesce(archived, 0) from threads').fetchall()
+            return db.execute(sql).fetchall()
         finally:
             db.close()
+
+
+def read_threads(home):
+    """(id, cwd, rollout_path, archived) of every thread."""
+    return query_state(home, 'select id, cwd, rollout_path, coalesce(archived, 0) from threads')
+
+
+def read_parents(home):
+    """{subagent thread id: parent thread id}."""
+    if not query_state(home, "select 1 from sqlite_master where name = 'thread_spawn_edges'"):
+        return {}
+    return {child: parent for child, parent in
+            query_state(home, 'select child_thread_id, parent_thread_id from thread_spawn_edges')}
+
+
+def resume_order(thread_ids, parents):
+    """The ids to resume, each after its ancestors, because Codex resumes a subagent only through
+    its parent."""
+    order = []
+    for thread_id in thread_ids:
+        chain = [thread_id]
+        while parents.get(chain[-1]) and parents[chain[-1]] not in chain:
+            chain.append(parents[chain[-1]])
+        order += [each for each in reversed(chain) if each not in order]
+    return order
 
 
 def threads_to_move(home, old, new):
@@ -337,10 +362,24 @@ def same_folder(a, b, exact=False):
     return fold(_key(os.path.realpath(_key(a)))) == fold(_key(os.path.realpath(_key(b))))
 
 
+def not_resumable(order, parents, folders, exact=False):
+    """The subagents in `order` that must not be resumed: Codex gives a subagent its parent's folder,
+    so one is left alone when that is not the folder it should have, and so is all below it.
+    `folders` holds the folder each thread should have afterwards."""
+    held = set()
+    for thread_id in order:
+        parent = parents.get(thread_id)
+        if parent and (parent in held or not folders.get(parent) or not folders.get(thread_id)
+                       or not same_folder(folders[parent], folders[thread_id], exact=exact)):
+            held.add(thread_id)
+    return held
+
+
 NOT_MOVED = '''Not moved:
 - Lists that Codex builds by scanning the session files (the default `thread/list`, `exec resume`,
   and the picker when the state database cannot answer) still show the old path until the session
   has a new turn. The picker and `resume --last` read the state database first, which is updated.
+- Subagents that could not be resumed, and everything under them, were not moved.
 - Archived sessions under the old path stay where they were (Codex refuses to resume them);
   unarchive them with `codex unarchive`, then run this again.
 - The desktop app's own state (its project list and catalog) keeps the old path.
@@ -392,6 +431,13 @@ def _main(argv, list_processes=None):
                       f'({", ".join(sorted(set(running)))}); this script closes nothing')
     try:
         movable, archived = threads_to_move(home, old, new)
+        targets = {row[0]: row[2] for row in movable}
+        parents = read_parents(home)
+        order = resume_order(targets, parents)
+        threads = read_threads(home)
+        rollouts = {row[0]: row[2] for row in threads}
+        folders = {**{row[0]: row[1] for row in threads}, **targets}
+        held = not_resumable(order, parents, folders, exact=case_only)
     except (sqlite3.Error, OSError) as error:
         return refuse(f'cannot read the sessions in {home / "state_5.sqlite"}: {error}')
     if archived:
@@ -401,6 +447,9 @@ def _main(argv, list_processes=None):
         return 0
     if not args.apply:
         print(f'{len(movable)} sessions under the old path would move')
+        stuck = len(held & set(targets))
+        if stuck:
+            print(f"note: {stuck} of them are subagents that cannot move because their parent’s post-move directory is not the directory they should have.")
         print('dry run: nothing was changed; add --apply to move them')
         if running:
             print(f'note: Codex is running ({", ".join(sorted(set(running)))}); close it before --apply')
@@ -408,20 +457,23 @@ def _main(argv, list_processes=None):
         return 0
     print(f'moving {len(movable)} sessions')
     try:
-        backup, missing = back_up(home, [row[3] for row in movable])
+        backup, missing = back_up(home, [rollouts[thread_id] for thread_id in order if thread_id in rollouts])
     except OSError as error:
         return refuse(f'cannot make the backup, so nothing was changed: {error}')
     print(f'backup: {backup}')
     for rollout in missing:
         print(f'warning: not in the backup, the file is missing: {rollout}', file=sys.stderr)
-    problems = {}
+    problems = {thread_id: "A required ancestor’s post-move directory is not the directory this session should have, so the session was held and left unchanged." for thread_id in held}
     server = None
     try:
         server = AppServer(command, home)
         server.start()
-        for thread_id, _, target, _ in movable:
+        for thread_id in order:
+            if thread_id in held:
+                continue
+            target = targets.get(thread_id)  # None: an ancestor, resumed as it is
             try:
-                server.request('thread/resume', {'threadId': thread_id, 'cwd': target})
+                server.request('thread/resume', {'threadId': thread_id, **({'cwd': target} if target else {})})
             except TimeoutError as error:
                 problems[thread_id] = str(error)
                 break  # the server is stuck: do not wait out every remaining session

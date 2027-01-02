@@ -38,6 +38,16 @@ STUB = textwrap.dedent('''\
         sys.exit(0)
     home = os.environ['CODEX_HOME']
     log = open(os.path.join(home, 'stub-requests.log'), 'a')
+    loaded = set()
+
+    def parent_of(thread):
+        db = sqlite3.connect(os.path.join(home, 'state_5.sqlite'))
+        try:
+            row = db.execute('select parent_thread_id from thread_spawn_edges where child_thread_id = ?', (thread,)).fetchone()
+        except sqlite3.OperationalError:
+            row = None
+        db.close()
+        return row and row[0]
     for line in sys.stdin:
         if not line.strip():
             continue
@@ -60,6 +70,17 @@ STUB = textwrap.dedent('''\
             row = db.execute('select rollout_path from threads where id = ?', (params['threadId'],)).fetchone()
             if os.environ.get('STUB_FAIL_ON') == params['threadId']:
                 print(json.dumps({'id': message['id'], 'error': {'message': 'cannot resume'}}), flush=True)
+                continue
+            if parent_of(params['threadId']) not in (None, *loaded):  # the real Codex resumes a subagent only through its parent
+                print(json.dumps({'id': message['id'], 'error': {'message': 'resume the parent first'}}), flush=True)
+                continue
+            loaded.add(params['threadId'])
+            if parent_of(params['threadId']):  # the real Codex gives a subagent its parent's folder, whatever is asked
+                inherited = db.execute('select cwd from threads where id = ?', (parent_of(params['threadId']),)).fetchone()[0]
+                params = dict(params, cwd=inherited)
+            if 'cwd' not in params:
+                db.close()
+                print(json.dumps({'id': message['id'], 'result': {}}), flush=True)
                 continue
             if os.environ.get('STUB_HANG') == params['threadId']:
                 import time; time.sleep(60)
@@ -246,6 +267,64 @@ class Guards(Fixture):
     def test_it_refuses_when_there_is_no_state_database(self):
         (self.home / 'state_5.sqlite').unlink()
         self.assertEqual(self.run_tool('--apply')[0], 2)
+
+
+class Subagents(Fixture):
+    def spawned(self, *edges, **folders):
+        db = sqlite3.connect(self.home / 'state_5.sqlite')
+        db.execute('create table thread_spawn_edges (parent_thread_id text not null, child_thread_id text not null primary key, status text not null)')
+        for parent, child in edges:
+            db.execute('insert into thread_spawn_edges values (?, ?, ?)', (IDS[parent], IDS[child], 'closed'))
+        for key, cwd in folders.items():
+            db.execute('update threads set cwd = ? where id = ?', (cwd, IDS[key]))
+        db.commit()
+        db.close()
+
+    def test_a_subagent_listed_before_its_parent_moves(self):
+        self.spawned(('zst', 'sub'), sub=self.old)
+        code, _, err = self.run_tool('--apply')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.cwds()['sub'], self.new)
+
+    def test_a_subagent_moves_when_its_ancestors_are_already_in_the_new_folder(self):
+        self.spawned(('other', 'lookalike'), ('lookalike', 'sub'), other=self.new, lookalike=self.new, sub=self.old)
+        code, _, err = self.run_tool('--apply')
+        self.assertEqual(code, 0, err)
+        self.assertEqual([self.cwds()[k] for k in ('other', 'lookalike', 'sub')], [self.new] * 3)
+
+    def test_the_rollout_of_an_ancestor_that_is_only_resumed_is_saved_too(self):
+        self.spawned(('other', 'sub'), other=self.new, sub=self.old)
+        original = (self.home / 'sessions' / 'other.jsonl').read_bytes()
+        self.assertEqual(self.run_tool('--apply')[0], 0)
+        backup = next((self.home / 'migrate-backups').iterdir())
+        self.assertEqual((backup / 'sessions' / 'other.jsonl').read_bytes(), original)
+
+    def test_a_subagent_whose_parent_is_in_another_folder_is_left_as_it_was(self):
+        self.spawned(('other', 'sub'))
+        before = self.cwds()
+        code, _, err = self.run_tool('--apply')
+        self.assertEqual(code, 1)
+        self.assertIn('ancestor', err)
+        self.assertEqual((self.cwds()['sub'], self.cwds()['other']), (before['sub'], before['other']))
+
+    def test_a_subagent_below_its_parents_folder_is_left_as_it_was(self):
+        self.spawned(('inside', 'sub'))
+        before = self.cwds()['sub']
+        code, _, err = self.run_tool('--apply')
+        self.assertEqual(code, 1)
+        self.assertEqual((self.cwds()['sub'], self.cwds()['inside']), (before, self.new))
+
+    def test_an_ancestor_that_would_be_rewritten_is_not_resumed(self):
+        self.spawned(('other', 'lookalike'), ('lookalike', 'sub'), other=self.new, sub=self.old)
+        before = self.cwds()
+        self.assertEqual(self.run_tool('--apply')[0], 1)
+        self.assertEqual((self.cwds()['lookalike'], self.cwds()['sub']), (before['lookalike'], before['sub']))
+
+    def test_the_dry_run_counts_the_subagents_that_cannot_move(self):
+        self.spawned(('other', 'sub'))
+        code, out, _ = self.run_tool()
+        self.assertEqual(code, 0)
+        self.assertIn('1 of them are subagents that cannot move', out)
 
 
 class Applying(Fixture):
