@@ -1,58 +1,37 @@
 #!/usr/bin/env bash
-# PreToolUse guard: a signed git operation whose passphrase is not cached.
+# The signing-key cache check lives in pretooluse.py, which runs it with the other command
+# checks in one process; this name stays for its own tests and for settings that
+# still list the checks one by one.
 #
-# Reads the hook's tool_input JSON on stdin. Prints a deny verdict and exits 0
-# when the guard fires; prints nothing otherwise. Silence is the allow verdict.
-#
-# Signing on this machine is GPG through gpg-agent, and the passphrase cache
-# expires (gpg-agent.conf: max-cache-ttl). A tool call cannot open pinentry,
-# so `git commit` then fails with "gpg failed to sign the data" and the
-# session asks the user to unlock the key and report back — every day, in
-# prose, after a failed attempt. The hook signs a throwaway text first, with
-# the repository's key and --pinentry-mode error, so the attempt fails
-# instead of prompting; the state is known before the commit runs, and the
-# deny reason carries the one command that fixes it. The agent's per-keygrip
-# cached flag (`keyinfo --list`) is not consulted: GnuPG 2.5 was seen to sign
-# without prompting while the flag reported the signing keygrip uncached.
-#
-# The fix is the user typing `! git unlock` (git/unlock.sh), which takes the
-# key from user.signingkey and gpg from gpg.program, so it unlocks the key
-# and the agent that git itself uses. The reason names no gpg line: a line
-# handed to the user is one the user can mistype, and check-gpg-clearsign.pl
-# refuses the agent running one.
-set -u
-
-input="$(cat)"
-command_line=$(printf '%s' "$input" | jq -r '.tool_input.command // ""')
-cwd=$(printf '%s' "$input" | jq -r '.cwd // ""')
-
-deny() {
-  jq -nc --arg reason "$1" '{
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: "deny",
-      permissionDecisionReason: $reason
-    }
-  }'
-  exit 0
-}
-
-# Only operations that create a signed object. Reads and pushes pass.
-printf '%s' "$command_line" | grep -Eq '(^|[;&|] *)git +(commit|merge|tag|rebase|cherry-pick|revert|am)\b' || exit 0
-printf '%s' "$command_line" | grep -Eq -- '--no-gpg-sign|--no-sign|gpgsign=false' && exit 0
-
-[ -n "$cwd" ] && cd "$cwd" 2>/dev/null
-git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
-[ "$(git config --get commit.gpgsign)" = "true" ] || exit 0
-[ "$(git config --get gpg.format 2>/dev/null || echo openpgp)" = "openpgp" ] || exit 0
-key=$(git config --get user.signingkey)
-[ -n "$key" ] || exit 0          # the pre-commit hook explains that case
-
-gpg=$(git config --get gpg.program)
-[ -n "$gpg" ] || gpg=gpg
-
-"$gpg" --batch --with-colons -K "$key" >/dev/null 2>&1 || exit 0   # an unknown key is git's error to report, not this guard's
-
-echo test | "$gpg" --batch --pinentry-mode error --local-user "$key" --clearsign >/dev/null 2>&1 && exit 0
-
-deny "The GPG passphrase for signing key $key is not cached in gpg-agent, so this signed operation would fail: a tool call cannot open pinentry. Ask the user to run ! git unlock in the prompt (the leading ! runs it in the session, where pinentry can open; if the git unlock alias is missing, it is git/unlock.sh in the dotfiles repository), then retry this command unchanged. Do not run gpg yourself, do not hand the user a gpg line to type, and do not disable signing."
+# The installed copy of this file is a link into the dotfiles checkout, so the
+# folder it is started from is the home folder's, which may not hold pretooluse.py
+# yet. The files are looked up beside the real place of the link instead, and the
+# old body in legacy-checks/ answers when the entry is absent or python is. A
+# check that cannot be run at all refuses (exit 2): a guard that fails silently
+# is the failure this file exists to avoid.
+self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
+dir=$(dirname "$self")
+py=$(command -v python || command -v python3)
+input=$(cat)
+if [ -n "$py" ] && [ -s "$dir/pretooluse.py" ]; then
+  # Not exec: a python that starts and fails (a broken shim, an entry with a syntax error) leaves
+  # its exit code non-zero, and then the old body below answers instead of nobody.
+  # The entry's first line says it ran: an entry cut short, or a python that only exits 0, says nothing.
+  if out=$(printf '%s' "$input" | "$py" "$dir/pretooluse.py" --only gpg-cache) && [ "${out%%$'\n'*}" = pretooluse-ran ]; then
+    out=${out#pretooluse-ran}
+    out=${out#$'\n'}
+    [ -z "$out" ] || printf '%s\n' "$out"
+    exit 0
+  fi
+fi
+if [ -f "$dir/legacy-checks/check-gpg-cache.sh" ]; then
+  # The old body reads the command with jq and passes when jq gives nothing: refuse instead.
+  if ! printf '{}' | jq -e . >/dev/null 2>&1; then
+    echo "check-gpg-cache.sh: jq, which the old body reads the command with, does not work, so this command is refused instead of passing unchecked" >&2
+    exit 2
+  fi
+  printf '%s' "$input" | bash "$dir/legacy-checks/check-gpg-cache.sh"
+  exit $?
+fi
+echo "check-gpg-cache.sh: neither pretooluse.py (with python) nor legacy-checks/check-gpg-cache.sh found beside $self" >&2
+exit 2

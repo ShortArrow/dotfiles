@@ -146,8 +146,10 @@ class GhBody(unittest.TestCase):
     def test_env_variable_path_resolves(self):
         os.environ['CHECK_GH_BODY_TEST_DIR'] = self.dir
         stub = Stub(verified=[JA])
-        for form in ('$CHECK_GH_BODY_TEST_DIR/body.md', '"$CHECK_GH_BODY_TEST_DIR/body.md"',
-                     '$env:CHECK_GH_BODY_TEST_DIR\\body.md'):
+        forms = ['$CHECK_GH_BODY_TEST_DIR/body.md', '"$CHECK_GH_BODY_TEST_DIR/body.md"']
+        if os.name == 'nt':  # a backslash separates folders only there
+            forms.append('$env:CHECK_GH_BODY_TEST_DIR\\body.md')
+        for form in forms:
             self.assertIsNone(self.verdict(f'gh pr create --body-file {form}', stub), form)
 
     def test_unreadable_file_is_denied(self):

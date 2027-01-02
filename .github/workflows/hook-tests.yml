@@ -1,0 +1,42 @@
+# The tests of the Claude Code hooks under claude/ ran only when someone ran
+# them by hand. pretooluse.equivalence.test.py holds the old checks in
+# claude/legacy-checks/ against the new single entry point, and
+# pretooluse.transition.test.py the mixes of old and new files that occur while
+# the change is applied or reverted. The hooks run on Windows (Git for Windows'
+# bash, grep and perl), where paths, line ends and #! scripts differ, so both
+# systems run them.
+name: hook-tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Run every test under claude/
+        run: |
+          failed=0
+          py=$(command -v python3 || command -v python)
+          for test in claude/*.test.sh; do
+            echo "== $test"
+            bash "$test" || failed=1
+          done
+          for test in claude/*.test.py; do
+            echo "== $test"
+            "$py" "$test" || failed=1
+          done
+          exit "$failed"

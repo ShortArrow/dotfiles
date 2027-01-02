@@ -1,0 +1,103 @@
+{
+  "PreToolUse": [
+    {
+      "matcher": "Bash",
+      "hooks": [
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "bash ~/.claude/check-attribution.sh",
+          "statusMessage": "Checking for attribution"
+        },
+        {
+          "type": "command",
+          "command": "bash ~/.claude/check-machine-guards.sh",
+          "shell": "bash",
+          "statusMessage": "Checking machine guards"
+        },
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "bash ~/.claude/check-gpg-cache.sh",
+          "statusMessage": "Checking the signing key is unlocked"
+        },
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "perl ~/.claude/check-gpg-clearsign.pl",
+          "statusMessage": "Checking for a gpg --clearsign the user should run as git unlock"
+        },
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "\"$(command -v python || command -v python3)\" ~/.claude/check-gh-body.py",
+          "timeout": 10,
+          "statusMessage": "Checking a Japanese body went through yomiyasu"
+        },
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "bash ~/.claude/judge-command.sh",
+          "timeout": 3,
+          "statusMessage": "Asking the decision model"
+        }
+      ]
+    },
+    {
+      "matcher": "PowerShell",
+      "hooks": [
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "bash ~/.claude/check-attribution.sh",
+          "statusMessage": "Checking for attribution"
+        },
+        {
+          "type": "command",
+          "command": "bash ~/.claude/check-machine-guards.sh",
+          "shell": "bash",
+          "statusMessage": "Checking machine guards"
+        },
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "bash ~/.claude/check-gpg-cache.sh",
+          "statusMessage": "Checking the signing key is unlocked"
+        },
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "perl ~/.claude/check-gpg-clearsign.pl",
+          "statusMessage": "Checking for a gpg --clearsign the user should run as git unlock"
+        },
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "\"$(command -v python || command -v python3)\" ~/.claude/check-gh-body.py",
+          "timeout": 10,
+          "statusMessage": "Checking a Japanese body went through yomiyasu"
+        },
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "bash ~/.claude/judge-command.sh",
+          "timeout": 3,
+          "statusMessage": "Asking the decision model"
+        }
+      ]
+    }
+  ],
+  "Stop": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "shell": "bash",
+          "command": "\"$(command -v python || command -v python3)\" ~/.claude/check-reply.py",
+          "timeout": 5,
+          "statusMessage": "Checking the reply shows its command and is in Japanese"
+        }
+      ]
+    }
+  ]
+}
