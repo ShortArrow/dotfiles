@@ -1,7 +1,7 @@
 ---
 title: "Generating the GlazeWM config from a tracked base and an untracked list"
-description: "GlazeWM reads a single file and has no include directive, so the part of the configuration that should stay out of a public repository has to be merged in before the window manager reads it. This note describes the marker, the merge script, and the two conditions under which the script refuses to write."
-summary: "How a configuration file that cannot be split is still kept partly private, and the two failures the merge script refuses."
+description: "GlazeWM reads a single file and has no include directive, so the part of the configuration that should stay out of a public repository has to be merged in before the window manager reads it. This note describes the marker, the merge script, and the two conditions the script settles before it writes."
+summary: "How a configuration file that cannot be split is still kept partly private, and the two failures the merge script prevents."
 ---
 
 GlazeWM's `window_rules` section contains an ignore list: the applications
@@ -51,7 +51,7 @@ The reason is that `shell-exec` returns as soon as the process has started.
 A binding that listed the merge and then a reload would reload whatever
 was on disk at that moment, which is usually the previous merge result.
 
-## Two situations in which the script refuses to write
+## Two conditions the script settles before it writes
 
 The destination must not be a symlink into the repository. It was one,
 created by dotfm, and writing the generated file through it would have put

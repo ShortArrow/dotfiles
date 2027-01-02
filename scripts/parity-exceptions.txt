@@ -10,3 +10,11 @@
 #
 # Keep the reason next to the entry. An entry with no reason is a silenced
 # check.
+
+# Japanese wording only: e91fd1c names who searches, who issues the reload,
+# what remains after the script stops, and what the probe skips. The English
+# sentences already say each of these, so there is nothing to carry over.
+content/notes/clipboard-providers.ja.md e91fd1c8b8ecbed3158bf813784b169a2ba41bb6
+content/notes/generated-config.ja.md e91fd1c8b8ecbed3158bf813784b169a2ba41bb6
+content/notes/lost-windows.ja.md e91fd1c8b8ecbed3158bf813784b169a2ba41bb6
+content/notes/shared-invariants.ja.md e91fd1c8b8ecbed3158bf813784b169a2ba41bb6

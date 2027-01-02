@@ -11,7 +11,7 @@ if (-not (Test-Path $sshPath))
 
 Write-Host "[*] .ssh フォルダの権限を修復中..." -ForegroundColor Cyan
 
-# 1. フォルダ全体の継承を無効化し、現在の権限をコピー
+# 1. フォルダ全体の継承を無効化し、継承されていた権限を削除
 icacls $sshPath /inheritance:r
 
 # 2. 自分（現在のユーザー）に「このフォルダと配下の全ファイル」へのフルコントロール権限を付与
@@ -19,7 +19,7 @@ icacls $sshPath /inheritance:r
 # (CI): Container Inherit - フォルダに継承
 icacls $sshPath /grant:r "${env:USERNAME}:(OI)(CI)F"
 
-# 3. 不要なアカウントを徹底的に削除
+# 3. 不要なアカウントのアクセス許可を削除
 $removeList = @("SYSTEM", "Administrators", "Everyone", "Users", "Authenticated Users")
 foreach ($account in $removeList)
 {

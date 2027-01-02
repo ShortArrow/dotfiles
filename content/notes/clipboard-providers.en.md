@@ -57,8 +57,8 @@ if os.getenv("WAYLAND_DISPLAY") or session == "wayland" then
 end
 ```
 
-`set_wl_clipboard` only fills in `vim.g.clipboard` when `wl-copy` is
-installed. If it is not, the variable stays empty and the X11 branch runs
+`set_wl_clipboard` only fills in `vim.g.clipboard` when both `wl-copy` and
+`wl-paste` are installed. If either is missing, the variable stays empty and the X11 branch runs
 next. That is intentional: in a Wayland session, `xclip` still works through
 XWayland, so stopping at the first environment match would leave a working
 option unused.
