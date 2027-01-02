@@ -15,6 +15,8 @@
 # without one are not thereby malicious — most are simply published by hand —
 # but they cannot be verified, so adding one is a decision rather than a check.
 
+. "$PSScriptRoot/SupplyChainGuard.ps1"
+
 $miseConfig = Join-Path $env:USERPROFILE '.config/mise/config.toml'
 
 Write-Host ""
@@ -35,25 +37,18 @@ if (-not (Test-Path -LiteralPath $miseConfig))
 
 $configText = Get-Content -LiteralPath $miseConfig -Raw
 
-$weakeners = @(
-  @{ Pattern = 'npm\.package_manager\s*=\s*"npm"'; Says = 'npm.package_manager = "npm" bypasses aube''s download-count guard for every npm tool' },
-  @{ Pattern = 'lowDownloadThreshold\s*=\s*0';     Says = 'lowDownloadThreshold = 0 disables the download-count guard' },
-  @{ Pattern = 'minimum_release_age\s*=\s*"?0';    Says = 'minimum_release_age = 0 installs releases the moment they are published' }
-)
-
-$found = @($weakeners | Where-Object { $configText -match $_.Pattern })
+$found = @(Find-WeakenedGuard -ConfigText $configText)
 if ($found.Count -eq 0)
 {
   Show-SupplyChainResult $true "no guard is disabled in mise config"
 } else
 {
   Show-SupplyChainResult $false "$($found.Count) guard(s) disabled"
-  $found | ForEach-Object { Write-Host "    $($_.Says)" -ForegroundColor Yellow }
+  $found | ForEach-Object { Write-Host "    $_" -ForegroundColor Yellow }
 }
 
 # Provenance of the declared npm tools.
-$npmTools = [regex]::Matches($configText, '(?m)^\s*"npm:([^"]+)"\s*=') |
-  ForEach-Object { $_.Groups[1].Value }
+$npmTools = @(Get-DeclaredNpmTool -ConfigText $configText)
 
 if ($npmTools.Count -eq 0)
 {
